@@ -193,7 +193,7 @@ input.mono{font-family:var(--mono);font-size:13px}
   <h1>Ankiji</h1>
   <nav class="tabs" role="tablist" aria-label="Pages">
     <button type="button" role="tab" data-tab="cardsTab">Create cards</button>
-    <button type="button" role="tab" data-tab="massTab">Mass update</button>
+    <button type="button" role="tab" data-tab="massTab">Update cards</button>
     <button type="button" role="tab" data-tab="nadeshikoTab">Nadeshiko</button>
     <button type="button" role="tab" data-tab="guideTab">Setup guide</button>
   </nav>
@@ -462,7 +462,16 @@ input.mono{font-family:var(--mono);font-size:13px}
           <div><label for="massWordField">Word to search from</label><select id="massWordField"></select></div>
         </div>
         <label class="check"><input type="checkbox" id="mediaReplace"><span>Replace media that is already there<small>If it came from Nadeshiko, the same sentence comes back as a video clip. Otherwise a new sentence is searched.</small></span></label>
-        <div class="hint" id="massMediaHint">Uses your Nadeshiko key and anime, and the kinds of media and furigana choice under Options in <b>Create cards</b>.</div>
+        <label>Kinds of media to search</label>
+        <div class="kinds" id="massMediaKinds">
+          <label><input type="checkbox" value="ANIME"> Anime</label>
+          <label><input type="checkbox" value="JDRAMA"> J-Drama</label>
+          <label><input type="checkbox" value="YOUTUBE"> YouTube</label>
+          <label><input type="checkbox" value="AUDIOBOOK"> Audiobook</label>
+        </div>
+        <label class="check"><input type="checkbox" id="massMediaFallback"><span>If the word isn't in my anime, use other titles</span></label>
+        <label class="check"><input type="checkbox" id="massMediaFurigana"><span>Add furigana to the Japanese line<small>Shown on the card with <code>{{furigana:Media}}</code>, like the ready-made Japanese note type.</small></span></label>
+        <div class="hint" id="massMediaHint">Uses your Nadeshiko key and the anime ticked in the <button class="link" data-goto="nadeshikoTab">Nadeshiko</button> tab.</div>
       </section>
     </div>
 
@@ -713,7 +722,7 @@ input.mono{font-family:var(--mono);font-size:13px}
   <label class="check"><input type="checkbox" value="prompt"><span>Card prompts<small>Goes back to the built-in Japanese and Mandarin prompts. Your own prompts are deleted.</small></span></label>
   <label class="check"><input type="checkbox" value="key"><span>OpenAI API key<small>Deletes the saved key from this computer</small></span></label>
   <label class="check"><input type="checkbox" value="display"><span>Theme and PDF reading option</span></label>
-  <label class="check"><input type="checkbox" value="mass"><span>Mass update choices<small>Decks, search, action, tag list, prompts and find and replace</small></span></label>
+  <label class="check"><input type="checkbox" value="mass"><span>Update cards choices<small>Decks, search, action, tag list, prompts, find and replace, media kinds and furigana</small></span></label>
   <label class="check"><input type="checkbox" value="nadeshiko"><span>Nadeshiko key and MyAnimeList link<small>Saved Nadeshiko search results are kept</small></span></label>
   <div class="row" style="justify-content:flex-end;margin-top:16px">
     <button id="resetCancel" style="flex:0 0 auto">Cancel</button>
@@ -1405,7 +1414,7 @@ document.querySelectorAll("#guideTab .cmd button").forEach(b => b.onclick = asyn
   b.textContent = "Copied"; setTimeout(() => b.textContent = "Copy", 1500);
 });
 
-// ---------- mass update ----------
+// ---------- update cards (mass update) ----------
 state.tag = {decks: null};
 state.mass = {view: null, include: new Map(), fields: [], editFields: null, replaceFields: null, found: null};
 function tagList(){
@@ -1422,7 +1431,9 @@ function tagValues(){
   const out = {autotag_tags: tagList(), autotag_mode: tagMode(), autotag_prompt: $("#tagPrompt").value,
     mass_action: massAction(), mass_describe: $("#massDescribe").value, mass_search: $("#massSearch").value,
     edit_prompt: $("#editPrompt").value, replace_find: $("#replaceFind").value, replace_with: $("#replaceWith").value,
-    replace_regex: $("#replaceRegex").checked, replace_case: $("#replaceCase").checked, media_replace: $("#mediaReplace").checked};
+    replace_regex: $("#replaceRegex").checked, replace_case: $("#replaceCase").checked, media_replace: $("#mediaReplace").checked,
+    mass_media_categories: [...$("#massMediaKinds").querySelectorAll("input:checked")].map(i => i.value),
+    mass_media_fallback: $("#massMediaFallback").checked, mass_media_furigana: $("#massMediaFurigana").checked};
   if (!isNaN(tagNum("#tagMin"))) out.autotag_min = tagNum("#tagMin");
   if (!isNaN(tagNum("#tagMax"))) out.autotag_max = tagNum("#tagMax");
   if (state.tag.decks) out.autotag_decks = [...state.tag.decks];
@@ -1445,6 +1456,9 @@ function fillTagForm(s){
   $("#replaceWith").value = s.replace_with || "";
   $("#replaceRegex").checked = !!s.replace_regex; $("#replaceCase").checked = !!s.replace_case;
   $("#mediaReplace").checked = !!s.media_replace;
+  $("#massMediaKinds").querySelectorAll("input").forEach(i => i.checked = (s.mass_media_categories || []).includes(i.value));
+  $("#massMediaFallback").checked = !!s.mass_media_fallback;
+  $("#massMediaFurigana").checked = !!s.mass_media_furigana;
   state.tag.decks = new Set(s.autotag_decks || []);
   state.mass.editFields = new Set(s.edit_fields || []);
   state.mass.replaceFields = new Set(s.replace_fields || []);
@@ -1482,7 +1496,8 @@ savedText("#massDescribe");
 ["#replaceFind", "#replaceWith"].forEach(id => savedText(id));
 ["#tagMin", "#tagMax"].forEach(id => $(id).addEventListener("input", () => { tagCheck(); remember(); }));
 ["#tagModes", "#massActions"].forEach(id => $(id).querySelectorAll("input").forEach(i => i.addEventListener("change", () => { renderMassAction(); remember(); })));
-["#replaceRegex", "#replaceCase", "#mediaReplace"].forEach(id => $(id).addEventListener("change", remember));
+["#replaceRegex", "#replaceCase", "#mediaReplace", "#massMediaFallback", "#massMediaFurigana"].forEach(id => $(id).addEventListener("change", remember));
+$("#massMediaKinds").querySelectorAll("input").forEach(i => i.addEventListener("change", remember));
 
 function renderTagDecks(){
   const box = $("#tagDecks");

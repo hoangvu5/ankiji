@@ -38,3 +38,10 @@ Anki saved the mixed-case clip names (`nadeshiko_14nq3br9-eY2.mp4`) in lowercase
 pointed at names that exist only on case-insensitive Windows: Check Media showed 90 missing and 90
 unused. Clip names are now lowercase (with the capitals encoded so the sentence ID can be read
 back), and cards use the name Anki returns. The existing notes need a one-time repair.
+
+## 2026-11-20: Update cards tab
+
+Mass update is now called Update cards. Its media action has its own kinds of media, "use other
+titles" and furigana choices instead of sharing the ones under Options in Create cards (an old
+settings file copies those over once). Verified with a scratch test (settings carry-over, the action
+uses its own values) and in the browser (saves separately, Create cards unchanged).

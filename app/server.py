@@ -54,6 +54,9 @@ DEFAULTS = {
     "replace_regex": False,
     "replace_case": False,
     "media_replace": False,
+    "mass_media_categories": ["ANIME"],
+    "mass_media_fallback": True,
+    "mass_media_furigana": False,
 }
 
 RESET_GROUPS = {
@@ -66,7 +69,8 @@ RESET_GROUPS = {
     "media": ["media_field", "media_search_field", "media_categories", "media_fallback", "media_furigana"],
     "mass": ["autotag_tags", "autotag_min", "autotag_max", "autotag_decks", "autotag_mode", "autotag_prompt",
              "mass_action", "mass_describe", "mass_search", "edit_fields", "edit_prompt", "replace_find",
-             "replace_with", "replace_fields", "replace_regex", "replace_case", "media_replace"],
+             "replace_with", "replace_fields", "replace_regex", "replace_case", "media_replace",
+             "mass_media_categories", "mass_media_fallback", "mass_media_furigana"],
 }
 
 _lock = threading.Lock()
@@ -83,6 +87,10 @@ def load_settings():
                 saved = json.load(f)
         except Exception:
             pass
+    for k in ("categories", "fallback", "furigana"):
+        # Update cards used to share these with Create cards: start from what the user had chosen there
+        if f"media_{k}" in saved and f"mass_media_{k}" not in saved:
+            saved[f"mass_media_{k}"] = saved[f"media_{k}"]
     s.update(saved)
     if not s["prompts"]:
         s["prompts"] = copy.deepcopy(DEFAULT_PROMPTS)

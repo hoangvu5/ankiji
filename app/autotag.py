@@ -1,4 +1,4 @@
-"""Tagging for Mass update: tags from the user's own list only.
+"""Tagging for Update cards: tags from the user's own list only.
 
 autotag_cache.json remembers the AI's tags per note, keyed by note ID + the note's modified
 time, so running again only sends new or edited notes to the AI.
