@@ -1,4 +1,4 @@
-"""Mass update: change many notes already in Anki at once.
+"""Update cards: change many notes already in Anki at once.
 
 Pick decks, narrow them with an Anki search (the AI can write it), then preview one action:
 add tags, edit fields with the AI, find and replace, or attach a Nadeshiko clip. Nothing is
@@ -392,8 +392,8 @@ def _do_media(notes, opt, settings, job):
     if not target:
         raise MassError("Choose the field the clip goes into.")
     replace = bool(opt.get("replace"))
-    cats = settings.get("media_categories") or ["ANIME"]
-    fallback = bool(settings.get("media_fallback", True))
+    cats = settings.get("mass_media_categories") or ["ANIME"]
+    fallback = bool(settings.get("mass_media_fallback", True))
     mine = nadeshiko.my_ids()
     counts = {"no_field": 0, "had_media": 0, "same": 0}
     todo = []
@@ -441,7 +441,7 @@ def _do_media(notes, opt, settings, job):
             if not c:
                 rows.append(_row(n, status="failed", reason=how))
                 continue
-            new = media.field_html(c, bool(settings.get("media_furigana")))
+            new = media.field_html(c, bool(settings.get("mass_media_furigana")))
             if not _changed(n["fields"][target], new):
                 counts["same"] += 1
                 continue
