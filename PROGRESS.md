@@ -1,5 +1,13 @@
 # Progress
 
+## 2026-12-04: Pick the clip in Update cards
+
+Attach media clip previews now use the same clip picker as Create cards (one shared
+`clipPicker` in index.html): Next sentence, Remove and a search box per row, plus "Other
+sentences" for rows that reused their old sentence. Rows with no sentence can be searched again
+and become changes. Verified with a fake AnkiConnect and fake Nadeshiko, API and browser, both
+tabs. Not verified yet: with the real Nadeshiko API and real Anki.
+
 ## 2026-12-04: Codex with a retired model
 
 Codex failed when `~/.codex/config.toml` named a model OpenAI no longer offers the ChatGPT login

@@ -143,8 +143,8 @@ code{font-family:var(--mono);font-size:12.5px;background:var(--code);padding:1px
 .mcell .en{font-size:13px;color:var(--muted)}
 .mcell .src{font-size:11.5px;color:var(--muted);margin-top:2px}
 .mcell .btns{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
-.mcell .again{display:flex;gap:6px;margin-top:6px}
-.mcell .again input{padding:3px 8px;font-size:13px;width:110px;flex:0 0 auto}
+.again{display:flex;gap:6px;margin-top:6px}
+.again input{padding:3px 8px;font-size:13px;width:110px;flex:0 0 auto}
 .mempty{min-width:220px;font-size:13px;color:var(--muted)}
 /* guide */
 .promptbar select{flex:1}
@@ -1231,28 +1231,39 @@ function renderMediaBar(){
   $("#mediaInfo").hidden = !msg.trim();
 }
 
-function mediaCell(c){
-  if (c.mediaBusy) return `<div class="mempty"><span class="spin"></span> Searching Nadeshiko...</div>`;
-  const md = c.media, m = chosen(c);
+// Clip picker, shared by Create cards and Update cards: the chosen sentence with its clip,
+// Next sentence, Remove and a search box. md = {term, candidates, idx (-1 = none), error}.
+// With o.more, a lone sentence gets "Other sentences" (searched only when asked, to save requests).
+function clipPicker(md, o){
+  if (o.busy) return `<div class="mempty"><span class="spin"></span> Searching Nadeshiko...</div>`;
+  const m = md.idx >= 0 ? md.candidates[md.idx] : null, total = md.candidates.length;
   const again = `<div class="again"><input type="text" class="mterm" value="${esc(md.term || "")}" aria-label="Word to search"><button class="small mfind">Search</button></div>`;
   if (md.error) return `<div class="mempty"><span class="badge err">Problem</span> ${esc(md.error)}${again}</div>`;
-  if (!m) return `<div class="mempty">${md.candidates.length ? "Media removed." : `No sentence found for <b>${esc(md.term)}</b>. Try another word or form:`}${again}
-    ${md.candidates.length ? '<div class="btns"><button class="small mnext">Show sentences again</button></div>' : ""}</div>`;
-  const total = md.candidates.length;
+  if (!m) return `<div class="mempty">${total ? "Media removed." : md.term ? `No sentence found for <b>${esc(md.term)}</b>. Try another word or form:` : "Type a word to search:"}${again}
+    ${total ? '<div class="btns"><button class="small mnext">Show sentences again</button></div>' : ""}</div>`;
   return `<div class="mcell"><video src="${esc(m.video)}" poster="${esc(m.image)}" controls preload="none"></video>
-    <div><div class="ja">${(furiOn() && m.ja_ruby) || m.ja_html}</div><div class="en">${esc(m.en)}${m.en_machine ? " (machine translated)" : ""}</div>
+    <div><div class="ja">${(o.furi && m.ja_ruby) || m.ja_html}</div><div class="en">${esc(m.en)}${m.en_machine ? " (machine translated)" : ""}</div>
       <div class="src">${m.mine ? "★ Your anime: " : "Other title: "}${esc(m.source)}</div>
-      <div class="btns"><button class="small mnext" ${total < 2 ? "disabled" : ""}>Next sentence (${md.idx + 1}/${total})</button>
+      <div class="btns">${o.more && total < 2 ? '<button class="small mmore">Other sentences</button>'
+        : `<button class="small mnext" ${total < 2 ? "disabled" : ""}>Next sentence (${md.idx + 1}/${total})</button>`}
         <button class="small mremove">Remove</button></div>${again}</div></div>`;
 }
-function wireMediaCell(td, c){
-  const on = (s, fn) => { const b = td.querySelector(s); if (b) b.onclick = fn; };
-  on(".mnext", () => { const n = c.media.candidates.length; c.media.idx = (c.media.idx + 1) % n; applyMedia(c); updateMediaRow(c); });
-  on(".mremove", () => { c.media.idx = -1; applyMedia(c); updateMediaRow(c); });
-  const go = () => findMedia([c], td.querySelector(".mterm").value.trim(), true);
+// o.pick(idx) chooses a sentence (-1 = remove), o.search(term) looks up another word, o.more() finds more.
+function wireClipPicker(el, md, o){
+  const on = (s, fn) => { const b = el.querySelector(s); if (b) b.onclick = fn; };
+  on(".mnext", () => o.pick((md.idx + 1) % md.candidates.length));
+  on(".mremove", () => o.pick(-1));
+  on(".mmore", () => o.more());
+  const inp = el.querySelector(".mterm"), go = () => o.search(inp.value.trim());
   on(".mfind", go);
-  const inp = td.querySelector(".mterm");
   if (inp) inp.onkeydown = e => { if (e.key === "Enter") go(); };
+}
+
+const mediaCell = c => clipPicker(c.media, {busy: c.mediaBusy, furi: furiOn()});
+function wireMediaCell(td, c){
+  wireClipPicker(td, c.media, {
+    pick: i => { c.media.idx = i; applyMedia(c); updateMediaRow(c); },
+    search: term => findMedia([c], term, true)});
 }
 function updateMediaRow(c){
   const fields = state.reviewFields || state.fields, mj = fields.indexOf($("#mediaField").value);
@@ -1721,34 +1732,71 @@ function diffPair(a, b){
   const mid = (s, tag) => s ? `<${tag}>${esc(s)}</${tag}>` : "";
   return [pre + mid(a.slice(i, a.length - j), "del") + suf, pre + mid(b.slice(i, b.length - j), "ins") + suf];
 }
+const emptyHint = '<span class="hint" style="margin:0">empty</span>';
+function massRowHtml(r, i){
+  const on = r.status === "change" && state.mass.include.get(r.id);
+  const md = r.media, picking = md && r.status !== "applied";
+  let now = "", after = "";
+  if (r.tags){
+    const gone = new Set((r.removed || []).map(t => t.toLowerCase())), added = new Set((r.added || []).map(t => t.toLowerCase()));
+    now = tagChips(r.tags[0], t => gone.has(t) ? "gone" : "unk");
+    if (r.status !== "failed") after = tagChips(r.tags[1], t => added.has(t) ? "new" : "unk");
+  }
+  for (const [name, [a, b]] of Object.entries(r.fields || {})){
+    const [x, y] = diffPair(a, b);
+    now += `<div class="fname">${esc(name)}</div>${x || emptyHint}`;
+    after += `<div class="fname">${esc(name)}</div>${y || emptyHint}`;
+  }
+  if (picking) after = `<div class="fname">${esc(md.field)}</div>` +
+    clipPicker(md, {busy: r.busy, furi: $("#massMediaFurigana").checked, more: md.same && !md.searched});
+  else if (r.status === "failed") after = `<span class="badge err">Not changed</span> <span class="hint">${esc(r.reason)}</span>`;
+  // the picker already names the source, so only the "same sentence" note adds anything
+  if (r.note && (!picking || (md.same && md.idx === 0))) after += `<div class="hint">${esc(r.note)}</div>`;
+  if (r.status === "applied") after += '<div class="hint">✓ Applied</div>';
+  return `<tr data-id="${r.id}" class="${on ? "" : "off"}">
+    <td><input type="checkbox" class="inc" ${on ? "checked" : ""} ${r.status === "change" ? "" : "disabled"} aria-label="Apply to note ${i+1}"></td>
+    <td class="num">${i+1}</td><td class="txt">${esc(r.front)}${r.back ? `<div class="hint" style="margin:2px 0 0">${esc(r.back.slice(0, 120))}</div>` : ""}</td>
+    <td class="diffcell">${now}</td><td class="diffcell">${after}</td></tr>`;
+}
+function wireMassRow(tr, r){
+  tr.querySelector(".inc").onchange = e => { state.mass.include.set(r.id, e.target.checked); tr.className = e.target.checked ? "" : "off"; renderMassCount(); };
+  if (r.media && r.status !== "applied") wireClipPicker(tr.lastElementChild, r.media, {
+    pick: i => massPick(r, r.media.term, r.media.candidates, i),
+    search: term => massSearch(r, term, false),
+    more: () => massSearch(r, r.media.term, true)});
+}
+// keep = the note's own sentence stays first and the new ones follow it
+async function massSearch(r, term, keep){
+  r.busy = true; updateMassRow(r);
+  try {
+    const kinds = [...$("#massMediaKinds").querySelectorAll("input:checked")].map(i => i.value);
+    const f = await post("/api/media/find", {text: term, clean: false, categories: kinds, fallback: $("#massMediaFallback").checked});
+    const own = r.media.candidates[0];
+    const cands = keep ? [own, ...f.candidates.filter(c => c.id !== own.id)] : f.candidates;
+    await massPick(r, f.term, cands, keep ? Math.min(1, cands.length - 1) : cands.length ? 0 : -1, true);
+  } catch (e) { r.busy = false; r.media = {...r.media, term, candidates: [], idx: -1, error: e.message}; updateMassRow(r); }
+}
+async function massPick(r, term, candidates, idx, searched){
+  try {
+    const row = await post("/api/mass/pick", {id: r.id, term, candidates, idx, searched: !!searched});
+    const rows = state.mass.view.rows, k = rows.indexOf(r);
+    if (k >= 0) rows[k] = row;
+    if (row.status === "change" && r.status !== "change") state.mass.include.set(row.id, true);
+    updateMassRow(row);
+  } catch (e) { r.busy = false; notice("#massApplyStatus", "bad", esc(e.message)); updateMassRow(r); }
+}
+function updateMassRow(r){
+  const rows = state.mass.view?.rows || [], i = rows.indexOf(r), tr = $(`#massTable tr[data-id="${r.id}"]`);
+  if (i < 0 || !tr) return renderMassTable();
+  tr.outerHTML = massRowHtml(r, i);
+  wireMassRow($(`#massTable tr[data-id="${r.id}"]`), r);
+  renderMassCount();
+}
 function renderMassTable(){
   const rows = state.mass.view?.rows || [];
   const head = `<tr><th><input type="checkbox" id="massCheckAll" title="Select all / none"></th><th>#</th><th>Card</th><th>Now</th><th>After</th></tr>`;
-  $("#massTable").innerHTML = head + rows.map((r, i) => {
-    const on = r.status === "change" && state.mass.include.get(r.id);
-    let now = "", after = "";
-    if (r.tags){
-      const gone = new Set((r.removed || []).map(t => t.toLowerCase())), added = new Set((r.added || []).map(t => t.toLowerCase()));
-      now = tagChips(r.tags[0], t => gone.has(t) ? "gone" : "unk");
-      if (r.status !== "failed") after = tagChips(r.tags[1], t => added.has(t) ? "new" : "unk");
-    }
-    for (const [name, [a, b]] of Object.entries(r.fields || {})){
-      const [x, y] = diffPair(a, b);
-      now += `<div class="fname">${esc(name)}</div>${x || '<span class="hint" style="margin:0">empty</span>'}`;
-      after += `<div class="fname">${esc(name)}</div>${y || '<span class="hint" style="margin:0">empty</span>'}`;
-    }
-    if (r.status === "failed") after = `<span class="badge err">Not changed</span> <span class="hint">${esc(r.reason)}</span>`;
-    if (r.note) after += `<div class="hint">${esc(r.note)}</div>`;
-    if (r.status === "applied") after += '<div class="hint">✓ Applied</div>';
-    return `<tr data-id="${r.id}" class="${on ? "" : "off"}">
-      <td><input type="checkbox" class="inc" ${on ? "checked" : ""} ${r.status === "change" ? "" : "disabled"} aria-label="Apply to note ${i+1}"></td>
-      <td class="num">${i+1}</td><td class="txt">${esc(r.front)}${r.back ? `<div class="hint" style="margin:2px 0 0">${esc(r.back.slice(0, 120))}</div>` : ""}</td>
-      <td class="diffcell">${now}</td><td class="diffcell">${after}</td></tr>`;
-  }).join("");
-  $("#massTable").querySelectorAll("tr[data-id]").forEach(tr => {
-    const id = +tr.dataset.id;
-    tr.querySelector(".inc").onchange = e => { state.mass.include.set(id, e.target.checked); tr.className = e.target.checked ? "" : "off"; renderMassCount(); };
-  });
+  $("#massTable").innerHTML = head + rows.map(massRowHtml).join("");
+  $("#massTable").querySelectorAll("tr[data-id]").forEach((tr, i) => wireMassRow(tr, rows[i]));
   $("#massCheckAll").onchange = e => massSetAll(e.target.checked);
   renderMassCount();
 }
