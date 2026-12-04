@@ -378,6 +378,11 @@ input.mono{font-family:var(--mono);font-size:13px}
       <div class="hint" id="massExplain">The same search as in Anki's Browse window. You can type it yourself.</div>
       <div class="toolbar" style="margin-top:8px"><button id="massFind">Find notes</button><span class="count" id="massFound"></span></div>
       <div id="massFindStatus"></div>
+      <details id="massPick" class="tdetails" hidden>
+        <summary id="massPickSum">Choose notes</summary>
+        <div class="toolbar" style="margin:8px 0"><button id="massPickAll" class="small">Select none</button><span class="hint" id="massPickMore" style="margin:0"></span></div>
+        <div id="massPickList" class="decklist"></div>
+      </details>
     </section>
   </div>
 
@@ -1427,7 +1432,7 @@ document.querySelectorAll("#guideTab .cmd button").forEach(b => b.onclick = asyn
 
 // ---------- update cards (mass update) ----------
 state.tag = {decks: null};
-state.mass = {view: null, include: new Map(), fields: [], editFields: null, replaceFields: null, found: null};
+state.mass = {view: null, include: new Map(), fields: [], editFields: null, replaceFields: null, found: null, skip: new Set()};
 function tagList(){
   const seen = new Set();
   return $("#tagList").value.split(/[\n,]/).map(t => t.trim().replace(/\s+/g, "_"))
@@ -1569,7 +1574,7 @@ let massFindSeq = 0;
 async function massFind(quiet){
   clearTimeout(massFindTimer);
   if (!state.anki.ok || !tagChosenDecks().length) {
-    state.mass.found = null; $("#massFound").textContent = "";
+    state.mass.found = null; $("#massFound").textContent = ""; renderMassPick();
     if (!quiet) notice("#massFindStatus", "warn", state.anki.ok ? "Choose at least one deck." : "Anki isn't connected.");
     return;
   }
@@ -1579,19 +1584,48 @@ async function massFind(quiet){
     const r = await post("/api/mass/find", {decks: tagChosenDecks(), search: $("#massSearch").value});
     if (seq !== massFindSeq) return;  // a newer search already started
     state.mass.found = r; state.mass.fields = r.fields;
+    // unticked notes stay unticked while the search still finds them
+    const listed = new Set(r.notes.map(n => n.id));
+    state.mass.skip = new Set([...state.mass.skip].filter(id => listed.has(id)));
     $("#massFound").textContent = `${plural(r.count, "note")} match`;
+    renderMassPick();
     notice("#massFindStatus", r.count ? "good" : "warn", r.count
       ? "For example: " + r.sample.filter(Boolean).map(t => `<b>${esc(t.slice(0, 40))}</b>`).join(", ")
       : "No notes match. Change the decks or the search.");
     renderMassFields();
   } catch (e) {
     if (seq !== massFindSeq) return;
-    state.mass.found = null; $("#massFound").textContent = "";
+    state.mass.found = null; $("#massFound").textContent = ""; renderMassPick();
     notice("#massFindStatus", "bad", esc(e.message));
   }
   renderMassRun();
 }
 $("#massFind").onclick = () => massFind();
+
+// The notes the search found, to untick some. Unticked IDs go to the preview as "skip".
+function renderMassPick(){
+  const f = state.mass.found, notes = f?.notes || [];
+  $("#massPick").hidden = !notes.length;
+  if (!notes.length) return;
+  $("#massPickList").innerHTML = notes.map(n => `<label><input type="checkbox" value="${n.id}" ${state.mass.skip.has(n.id) ? "" : "checked"}>
+    <span>${esc(n.front) || '<span class="sub">(empty)</span>'}${n.back ? ` <span class="sub">${esc(n.back)}</span>` : ""}</span></label>`).join("");
+  $("#massPickList").querySelectorAll("input").forEach(i => i.onchange = () => {
+    i.checked ? state.mass.skip.delete(+i.value) : state.mass.skip.add(+i.value);
+    massPickCount();
+  });
+  $("#massPickMore").textContent = f.count > notes.length ? `Showing the first ${notes.length}. The other ${f.count - notes.length} are always included.` : "";
+  massPickCount();
+}
+function massPickCount(){
+  const f = state.mass.found, off = state.mass.skip.size;
+  $("#massPickSum").textContent = off ? `Choose notes (${f.count - off} of ${f.count} ticked)` : `Choose notes (all ${f.count} ticked)`;
+  $("#massPickAll").textContent = off ? "Select all" : "Select none";
+  renderMassRun();
+}
+$("#massPickAll").onclick = () => {
+  state.mass.skip = state.mass.skip.size ? new Set() : new Set(state.mass.found.notes.map(n => n.id));
+  renderMassPick();
+};
 $("#massWrite").onclick = async () => {
   const text = $("#massDescribe").value.trim();
   if (!text) return notice("#massFindStatus", "warn", "Describe the notes first, or click one of the examples.");
@@ -1647,6 +1681,8 @@ function massOptions(){
 function massProblem(){
   if (!state.anki.ok) return "Anki isn't connected.";
   if (!tagChosenDecks().length) return "Choose at least one deck.";
+  const f = state.mass.found;
+  if (f && f.count && f.count === state.mass.skip.size) return "Tick at least one note under the search.";
   const a = massAction();
   if (a === "tag") return tagProblem();
   if (a === "edit") {
@@ -1676,7 +1712,7 @@ $("#massRun").onclick = async () => {
   notice("#massApplyStatus"); notice("#massUndoStatus");
   try {
     renderMassState(await post("/api/mass/start", {action: massAction(), provider: $("#provider").value,
-      decks: tagChosenDecks(), search: $("#massSearch").value, options: massOptions()}));
+      decks: tagChosenDecks(), search: $("#massSearch").value, options: massOptions(), skip: [...state.mass.skip]}));
     massWatch();
   } catch (e) { notice("#massStatus", "bad", esc(e.message)); }
 };
