@@ -1,5 +1,11 @@
 # Progress
 
+## 2026-12-04: Untick notes under the Update cards search
+
+"Choose notes" under the Anki search lists the matching notes (first 1000) with checkboxes. Unticked
+notes are left out of the preview. Verified with a fake AnkiConnect in the browser. Not verified yet:
+with the real Anki.
+
 ## 2026-12-04: Codex with a retired model
 
 Codex failed when `~/.codex/config.toml` named a model OpenAI no longer offers the ChatGPT login

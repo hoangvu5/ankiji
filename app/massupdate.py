@@ -25,6 +25,7 @@ EDIT_BATCH = 10      # notes per AI call when editing (whole fields are sent, so
 EDIT_CHARS = 4000    # longer fields are not sent for editing: the AI may cut them
 EDIT_RETRIES = 2
 SAMPLE_NOTES = 300   # notes read to learn the note types and fields of the chosen decks
+LIST_NOTES = 1000    # notes listed under the search, to untick some
 PROMPT_CHARS = 4000
 
 _lock = threading.Lock()  # guards JOB and the undo file
@@ -103,13 +104,15 @@ def _field_names(notes):
 
 
 def find(decks, search):
-    """Count and sample of the notes a search matches, plus their field names."""
+    """Count, sample and list of the notes a search matches, plus their field names."""
     ids = _find_ids(full_query(decks, search))
-    sample = [_note(n) for n in notes_info(ids[:SAMPLE_NOTES])]
+    listed = [_note(n) for n in notes_info(ids[:LIST_NOTES])]
+    sample = listed[:SAMPLE_NOTES]
     models = {}
     for n in sample:
         models[n["model"]] = models.get(n["model"], 0) + 1
     return {"count": len(ids), "sample": [n["front"] for n in sample[:5]],
+            "notes": [{"id": n["id"], "front": n["front"][:80], "back": n["back"][:80]} for n in listed],
             "fields": _field_names(sample), "models": list(models)}
 
 
@@ -483,12 +486,13 @@ def _summary(action, total, rows, extra):
     return " ".join(parts)
 
 
-def _run(action, provider, settings, decks, search, opt, job):
+def _run(action, provider, settings, decks, search, opt, skip, job):
     try:
         _set_job(phase="read", done=0, total=0)
-        notes = [_note(n) for n in notes_info(_find_ids(full_query(decks, search)))]
+        ids = [i for i in _find_ids(full_query(decks, search)) if i not in skip]
+        notes = [_note(n) for n in notes_info(ids)]
         if not notes:
-            raise MassError("No notes match. Change the decks or the search.")
+            raise MassError("No notes match. Change the decks or the search, or tick some notes.")
         if action == "tag":
             rows, extra = _do_tag(notes, opt, provider, settings, job)
         elif action == "edit":
@@ -514,7 +518,9 @@ def _run(action, provider, settings, decks, search, opt, job):
         _set_job(running=False, phase="")
 
 
-def start(action, provider, settings, decks, search, opt):
+def start(action, provider, settings, decks, search, opt, skip=()):
+    """skip: IDs of notes the user unticked under the search."""
+    skip = {int(i) for i in skip or []}
     if action not in ACTIONS:
         raise MassError("Choose what to do.")
     full_query(decks, search)  # checks the decks before starting
@@ -527,7 +533,7 @@ def start(action, provider, settings, decks, search, opt):
         JOB.update(running=True, phase="start", done=0, total=0, result=None, rows=[], summary="",
                    action=action, options=opt, run=str(time.time()))
         _current["job"] = job
-    threading.Thread(target=_run, args=(action, provider, settings, decks, search, opt, job), daemon=True).start()
+    threading.Thread(target=_run, args=(action, provider, settings, decks, search, opt, skip, job), daemon=True).start()
     return True
 
 

@@ -374,8 +374,11 @@ def mass_find(data: dict = Body(...)):
 @app.post("/api/mass/start")
 def mass_start(data: dict = Body(...)):
     s = load_settings()
-    started = _mass_call(massupdate.start, data.get("action"), data.get("provider") or s["provider"], s,
-                         data.get("decks"), data.get("search", ""), data.get("options") or {})
+    try:
+        started = _mass_call(massupdate.start, data.get("action"), data.get("provider") or s["provider"], s,
+                             data.get("decks"), data.get("search", ""), data.get("options") or {}, data.get("skip"))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "Bad note list.")
     if not started:
         raise HTTPException(409, "A preview is already running.")
     return massupdate.view()
