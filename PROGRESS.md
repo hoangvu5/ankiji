@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-04: Codex with a retired model
+
+Codex failed when `~/.codex/config.toml` named a model OpenAI no longer offers the ChatGPT login
+(`gpt-6.2-astra`). On a "model not supported" error the app now retries once with the top listed
+model from `codex debug models`. Verified with a real `codex exec` call (fell back to
+`gpt-6.1-terra`).
+
 ## 2026-11-19: Auto-tag page
 
 Done (plans/auto-tag.md): generic `llm.ask`, Auto-tag tab, validation and retries, cache by

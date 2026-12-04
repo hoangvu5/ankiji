@@ -231,19 +231,60 @@ def _call_codex(settings, system, user, schema, images, job, name, hint):
                 f.write(base64.b64decode(img["b64"]))
             cmd += ["-i", p]
         cmd += ["--skip-git-repo-check", "--sandbox", "read-only", "--output-schema", schema_path, "-o", out_path]
-        if settings.get("codex_model"):
-            cmd += ["-m", settings["codex_model"]]
-        cmd.append("-")  # prompt comes from stdin
         prompt = system + "\n\n" + user + "\nDo not run commands or edit files. Reply only with the JSON object."
         env = _cli_env(("OPENAI_API_KEY", "CODEX_API_KEY"))
-        out, err = job.run(cmd, prompt, tmp, env)
-        if os.path.exists(out_path) and os.path.getsize(out_path):
-            with open(out_path, encoding="utf-8") as f:
-                return _parse_json(f.read())
-        tail = (err or out).strip()[-800:]
-        if "login" in tail.lower() or "auth" in tail.lower():
+        model = settings.get("codex_model") or ""
+
+        def attempt(m):
+            out, err = job.run(cmd + (["-m", m] if m else []) + ["-"], prompt, tmp, env)
+            if os.path.exists(out_path) and os.path.getsize(out_path):
+                with open(out_path, encoding="utf-8") as f:
+                    return _parse_json(f.read()), ""
+            return None, (err or out).strip()
+
+        result, tail = attempt(model)
+        if result is None and _model_unavailable(tail):
+            # Codex keeps the model from ~/.codex/config.toml even after OpenAI retires it,
+            # so the user's ChatGPT login would fail until they edit that file by hand.
+            fallback = _codex_default_model(exe, env, avoid=model)
+            if fallback:
+                result, tail = attempt(fallback)
+                if result is None:
+                    tail += f"\n\n(Also tried model {fallback}.)"
+        if result is not None:
+            return result
+        tail = tail[-800:]
+        if _model_unavailable(tail):
+            tail += "\n\nTip: pick another Codex model in AI settings, or leave it blank."
+        elif "login" in tail.lower() or "401" in tail:
             tail += "\n\nTip: open a terminal and run `codex login`, then choose Sign in with ChatGPT."
         raise RuntimeError("Codex failed:\n" + tail)
+
+
+def _model_unavailable(text):
+    t = text.lower()
+    return "model_not_found" in t or "model_not_in_accessible_catalog" in t or (
+        "model is not supported" in t)
+
+
+def _codex_models(exe, env):
+    """Model slugs this Codex login can use, best first (from `codex debug models`)."""
+    try:
+        r = subprocess.run([exe, "debug", "models"], capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=60, env=env, creationflags=NO_WINDOW)
+        models = json.loads(r.stdout).get("models", [])
+    except Exception:
+        return []
+    listed = [m for m in models if m.get("slug") and m.get("visibility", "list") == "list"]
+    listed.sort(key=lambda m: m.get("priority", 999))
+    return [m["slug"] for m in listed]
+
+
+def _codex_default_model(exe, env, avoid=""):
+    for slug in _codex_models(exe, env):
+        if slug != avoid:
+            return slug
+    return ""
 
 
 def _call_claude(settings, system, user, schema, images, job, name, hint):
