@@ -408,25 +408,22 @@ def _do_media(notes, opt, settings, job):
 
     def one(n):
         job.check()
-        old = n["fields"][target]
-        sid = media.sentence_id(old)
+        w = n["fields"].get(word) if word in n["fields"] else next(iter(n["fields"].values()), "")
+        term = media.search_term(w)
+        sid = media.sentence_id(n["fields"][target])
         c = media.segment(key, sid, mine) if sid else None
-        how = "same sentence" if c else "new search"
-        if not c:
-            w = n["fields"].get(word) if word in n["fields"] else next(iter(n["fields"].values()), "")
-            term = media.search_term(w)
-            found = media.find(key, term, cats, mine, fallback)["candidates"] if term else []
-            if not found:
-                return n, None, f'No sentence found for "{term}".' if term else "The word field is empty."
-            c = found[0]
-        return n, c, how
+        if c:
+            return n, term, [c], True
+        return n, term, media.find(key, term, cats, mine, fallback)["candidates"] if term else [], False
 
     rows, stop, done = [], None, 0
+    furigana = bool(settings.get("mass_media_furigana"))
     with ThreadPoolExecutor(3) as pool:
         futures = {pool.submit(one, n): n for n in todo}
         for f in as_completed(futures):
             try:
-                n, c, how = f.result()
+                n, term, found, same = f.result()
+                error = ""
             except llm.Cancelled:
                 continue
             except media.MediaError as e:
@@ -435,22 +432,78 @@ def _do_media(notes, opt, settings, job):
                     job.cancel()
                 continue
             except Exception as e:
-                n, c, how = futures[f], None, f"Something went wrong: {e}"
+                n, term, found, same, error = futures[f], "", [], False, f"Something went wrong: {e}"
             done += 1
             _set_job(done=done)
-            if not c:
-                rows.append(_row(n, status="failed", reason=how))
-                continue
-            new = media.field_html(c, bool(settings.get("mass_media_furigana")))
-            if not _changed(n["fields"][target], new):
+            row = _row(n, fields={target: [n["fields"][target], n["fields"][target]]},
+                       media={"field": target, "term": term, "candidates": found, "idx": 0 if found else -1,
+                              "same": same, "error": error})
+            _media_pick(row, furigana)
+            if row["status"] == "change" and not _changed(*row["fields"][target]):
                 counts["same"] += 1
                 continue
-            rows.append(_row(n, fields={target: [n["fields"][target], new]}, files={c["video_file"]: c["video"]},
-                             note=("Same sentence as before, as a video clip" if how == "same sentence" else
-                                   ("Your anime: " if c["mine"] else "Other title: ") + c["source"])))
+            rows.append(row)
     order = {n["id"]: i for i, n in enumerate(todo)}
     rows.sort(key=lambda r: order[r["id"]])
     return rows, {**counts, "not_done": len(todo) - done, "error": stop}
+
+
+def _media_pick(row, furigana):
+    """Set a media row's new field value from its chosen sentence (row["media"]["idx"], -1 = none)."""
+    md = row["media"]
+    target = md["field"]
+    old = row["fields"][target][0]
+    c = md["candidates"][md["idx"]] if md["idx"] >= 0 else None
+    if not c:
+        reason = md.get("error") or ("Media removed." if md["candidates"] else None) or (f'No sentence found for "{md["term"]}".' if md["term"] else "The word field is empty.")
+        row.update(status="failed", reason=reason, fields={target: [old, old]}, files={}, note="")
+        return
+    same = md.get("same") and md["idx"] == 0
+    row.update(status="change", reason="", fields={target: [old, media.field_html(c, furigana)]},
+               files={c["video_file"]: c["video"]},
+               note="Same sentence as before, as a video clip" if same else
+                    ("Your anime: " if c["mine"] else "Other title: ") + c["source"])
+
+
+def _clean_candidate(c):
+    """A sentence sent back by the page: only Nadeshiko clips with the fields the Media value needs."""
+    if not isinstance(c, dict):
+        raise MassError("Bad sentence.")
+    video, name = str(c.get("video") or ""), str(c.get("video_file") or "")
+    if not video.startswith(media.CDN) or not media.FILE_RE.fullmatch(name):
+        raise MassError("Bad sentence.")
+    keep = ("id", "ja", "ja_html", "ja_furi", "ja_ruby", "en", "en_machine", "image", "source", "category", "mine")
+    out = {k: c.get(k) for k in keep}
+    for k in ("ja_html", "en", "source"):
+        out[k] = str(out[k] or "")
+    return {**out, "video": video, "video_file": name, "mine": bool(out["mine"])}
+
+
+def pick(note_id, term, candidates, idx, furigana, searched=False):
+    """Choose another sentence for one row of an Attach media clip preview.
+    candidates: the row's own list, or a new search's (with its term and searched=True)."""
+    cands = [_clean_candidate(c) for c in candidates or []]
+    idx = int(idx)
+    if not -1 <= idx < len(cands):
+        raise MassError("Bad sentence.")
+    with _lock:
+        if JOB["running"] or JOB["action"] != "media":
+            raise MassError("Preview the media clips first.")
+        row = next((r for r in JOB["rows"] if r["id"] == int(note_id)), None)
+        if not row or not row.get("media"):
+            raise MassError("That note is not in the preview.")
+        if row["status"] == "applied":
+            raise MassError("Already applied. Preview again to change it.")
+        md = row["media"]
+        if searched:
+            # "Other sentences" keeps the note's own sentence first
+            same = bool(md.get("same")) and cands[:1] == md["candidates"][:1]
+            md.update(term=str(term or ""), candidates=cands, same=same, searched=True, error="")
+        elif md["candidates"] != cands:
+            raise MassError("Preview again: this row has changed.")
+        md["idx"] = idx
+        _media_pick(row, furigana)
+        return json.loads(json.dumps(row))
 
 
 # ---------- background job ----------

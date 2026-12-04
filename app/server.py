@@ -400,6 +400,16 @@ def mass_apply(data: dict = Body(...)):
     return {**_mass_call(massupdate.apply, ids), "state": massupdate.view()}
 
 
+@app.post("/api/mass/pick")
+def mass_pick(data: dict = Body(...)):
+    try:
+        return _mass_call(massupdate.pick, data.get("id"), data.get("term"), data.get("candidates"),
+                          data.get("idx", 0), bool(load_settings().get("mass_media_furigana")),
+                          bool(data.get("searched")))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "Bad sentence.")
+
+
 @app.post("/api/mass/undo")
 def mass_undo():
     return {**_mass_call(massupdate.undo), "state": massupdate.view()}
