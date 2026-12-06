@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-06: Only N notes in Update cards
+
+Under the Anki search, "Only [N] notes" with oldest added first, newest added first or random keeps
+just that many of the matches (Anki search can't). Random picks the same notes for the same search.
+Verified with a fake AnkiConnect: API (find, settings, preview with unticked notes) and browser. Not
+verified yet: with the real Anki.
+
 ## 2026-12-04: Untick notes under the Update cards search
 
 "Choose notes" under the Anki search lists the matching notes (first 1000) with checkboxes. Unticked

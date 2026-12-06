@@ -8,6 +8,7 @@ import hashlib
 import html
 import json
 import os
+import random
 import re
 import threading
 import time
@@ -18,6 +19,7 @@ from .paths import data
 
 UNDO_PATH = data("massupdate_undo.json")
 ACTIONS = ("tag", "edit", "replace", "media")
+ORDERS = ("oldest", "newest", "random")  # which notes "only the first N" keeps
 INFO_CHUNK = 500     # note IDs per notesInfo call
 APPLY_CHUNK = 100    # actions per AnkiConnect multi call
 PLAIN_CHARS = 400    # per field for tagging and the preview; the start of a card is enough
@@ -103,15 +105,48 @@ def _field_names(notes):
     return out
 
 
-def find(decks, search):
-    """Count, sample and list of the notes a search matches, plus their field names."""
-    ids = _find_ids(full_query(decks, search))
+def limit_ids(ids, limit, order, seed=""):
+    """Anki search has no "top N", so the app cuts the list. Note IDs are the time each note was added.
+    Random is seeded by the search so Find and the preview pick the same notes."""
+    ids = sorted(ids)
+    if order == "newest":
+        ids.reverse()
+    elif order == "random":
+        random.Random(seed).shuffle(ids)
+    return ids[:limit] if limit and limit > 0 else ids
+
+
+def _query_ids(decks, search, limit, order):
+    q = full_query(decks, search)
+    found = _find_ids(q)
+    return limit_ids(found, limit, order, q), len(found)
+
+
+def clean_limit(limit, order):
+    try:
+        limit = max(0, int(limit or 0))
+    except (TypeError, ValueError):
+        raise MassError("The number of notes must be a whole number.")
+    return limit, order if order in ORDERS else "oldest"
+
+
+def chosen_ids(decks, search, limit, order, skip):
+    return [i for i in _query_ids(decks, search, limit, order)[0] if i not in skip]
+
+
+def find(decks, search, limit=0, order="oldest"):
+    """Count, sample and list of the notes a search matches, plus their field names.
+    count = notes kept after the limit, total = all the search matches."""
+    limit, order = clean_limit(limit, order)
+    ids, total = _query_ids(decks, search, limit, order)
     listed = [_note(n) for n in notes_info(ids[:LIST_NOTES])]
+    by_id = {n["id"]: n for n in listed}
+    listed = [by_id[i] for i in ids[:LIST_NOTES] if i in by_id]  # keep the chosen order
     sample = listed[:SAMPLE_NOTES]
     models = {}
     for n in sample:
         models[n["model"]] = models.get(n["model"], 0) + 1
-    return {"count": len(ids), "sample": [n["front"] for n in sample[:5]],
+    return {"count": len(ids), "total": total, "sample": [n["front"] for n in sample[:5]],
             "notes": [{"id": n["id"], "front": n["front"][:80], "back": n["back"][:80]} for n in listed],
             "fields": _field_names(sample), "models": list(models)}
 
@@ -539,10 +574,10 @@ def _summary(action, total, rows, extra):
     return " ".join(parts)
 
 
-def _run(action, provider, settings, decks, search, opt, skip, job):
+def _run(action, provider, settings, decks, search, opt, skip, limit, order, job):
     try:
         _set_job(phase="read", done=0, total=0)
-        ids = [i for i in _find_ids(full_query(decks, search)) if i not in skip]
+        ids = chosen_ids(decks, search, limit, order, skip)
         notes = [_note(n) for n in notes_info(ids)]
         if not notes:
             raise MassError("No notes match. Change the decks or the search, or tick some notes.")
@@ -571,9 +606,10 @@ def _run(action, provider, settings, decks, search, opt, skip, job):
         _set_job(running=False, phase="")
 
 
-def start(action, provider, settings, decks, search, opt, skip=()):
-    """skip: IDs of notes the user unticked under the search."""
+def start(action, provider, settings, decks, search, opt, skip=(), limit=0, order="oldest"):
+    """skip: IDs of notes the user unticked under the search. limit/order: keep only the first N notes."""
     skip = {int(i) for i in skip or []}
+    limit, order = clean_limit(limit, order)
     if action not in ACTIONS:
         raise MassError("Choose what to do.")
     full_query(decks, search)  # checks the decks before starting
@@ -586,7 +622,7 @@ def start(action, provider, settings, decks, search, opt, skip=()):
         JOB.update(running=True, phase="start", done=0, total=0, result=None, rows=[], summary="",
                    action=action, options=opt, run=str(time.time()))
         _current["job"] = job
-    threading.Thread(target=_run, args=(action, provider, settings, decks, search, opt, skip, job), daemon=True).start()
+    threading.Thread(target=_run, args=(action, provider, settings, decks, search, opt, skip, limit, order, job), daemon=True).start()
     return True
 
 
