@@ -13,7 +13,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from . import anki, autotag, llm, media, nadeshiko
+from . import anki, autotag, llm, media, nadeshiko, ratelimit
 from .paths import data
 
 UNDO_PATH = data("massupdate_undo.json")
@@ -414,10 +414,10 @@ def _do_media(notes, opt, settings, job):
         w = n["fields"].get(word) if word in n["fields"] else next(iter(n["fields"].values()), "")
         term = media.search_term(w)
         sid = media.sentence_id(n["fields"][target])
-        c = media.segment(key, sid, mine) if sid else None
+        c = media.segment(key, sid, mine, job.check) if sid else None
         if c:
             return n, term, [c], True
-        return n, term, media.find(key, term, cats, mine, fallback)["candidates"] if term else [], False
+        return n, term, media.find(key, term, cats, mine, fallback, job.check)["candidates"] if term else [], False
 
     rows, stop, done = [], None, 0
     furigana = bool(settings.get("mass_media_furigana"))
@@ -558,7 +558,9 @@ def _run(action, provider, settings, decks, search, opt, skip, job):
         if error:
             result = {"kind": "bad", "message": error}
         elif job.cancelled:
-            result = {"kind": "warn", "message": "Stopped." + (" Tags found so far are saved, so the next run continues from here." if action == "tag" else "")}
+            more = {"tag": " Tags found so far are saved, so the next run continues from here.",
+                    "media": " The clips found so far are below and can be applied."}
+            result = {"kind": "warn", "message": "Stopped." + more.get(action, "")}
         else:
             result = {"kind": "warn" if any(r["status"] == "failed" for r in rows) else "good", "message": ""}
         _set_job(rows=rows, summary=_summary(action, len(notes), rows, extra), result=result)
@@ -606,6 +608,7 @@ def view():
     with _lock:
         out = json.loads(json.dumps(JOB))
         out["undo"] = _undo_info()
+    out["wait"] = ratelimit.waiting() if out["running"] and out["phase"] == "media" else 0
     return out
 
 

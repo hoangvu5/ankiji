@@ -13,6 +13,7 @@ from datetime import datetime
 
 import requests
 
+from . import ratelimit
 from .paths import data
 
 CACHE_PATH = data("nadeshiko_cache.json")
@@ -117,14 +118,17 @@ def norm(s):
 
 
 def lookup(key, query):
-    for attempt in range(3):
+    for attempt in range(6):
+        ratelimit.acquire()
         try:
             r = requests.post(NADESHIKO_URL, headers={"Authorization": "Bearer " + key},
                               json={"query": query, "take": 10}, timeout=30)
         except requests.RequestException as e:
             raise LookupFailed(str(e))
         if r.status_code == 429:
-            time.sleep(2 * (attempt + 1))
+            if "quota" in r.text.lower() or "month" in r.text.lower():
+                break
+            ratelimit.pause()
             continue
         if r.status_code in (401, 403):
             raise StopSearching("Nadeshiko rejected the API key. Check it and try again.")
