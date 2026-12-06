@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-06: Placeholder when no media is found
+
+Both media options (Create cards Fill media, Update cards Attach media clip) take an optional text such
+as "Media not found" that goes in the field when Nadeshiko has no sentence. Update cards searches
+notes holding it again next time. Verified with fake AnkiConnect and fake Nadeshiko, API and browser.
+Not verified yet: applying to the real Anki.
+
 ## 2026-12-04: Untick notes under the Update cards search
 
 "Choose notes" under the Anki search lists the matching notes (first 1000) with checkboxes. Unticked

@@ -265,6 +265,21 @@ def segment(key, sid, my_ids=()):
     return _candidate(seg, {}, set(my_ids))
 
 
+MISSING_CHARS = 200
+
+
+def missing_html(text):
+    """The user's "no sentence found" text, as it goes into the field."""
+    return html.escape((text or "").strip()[:MISSING_CHARS], quote=False)
+
+
+def is_missing(value, text):
+    """True when a field holds only the "no sentence found" text, so it still counts as empty."""
+    want = (text or "").strip()[:MISSING_CHARS]
+    got = html.unescape(re.sub(r"<[^>]+>", "", value or "")).strip()
+    return bool(want) and got == want
+
+
 def field_html(c, furigana=False):
     """The Media field value. Keep in step with mediaHtml in index.html.
     With furigana, the Japanese line uses Anki's format, shown by {{furigana:Media}} on the card."""
