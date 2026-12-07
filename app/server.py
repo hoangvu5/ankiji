@@ -8,7 +8,7 @@ from typing import List
 from fastapi import Body, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 
-from . import anki, autotag, extract, llm, massupdate, media, nadeshiko, notetypes
+from . import anki, autotag, extract, llm, massupdate, media, nadeshiko, notetypes, ratelimit
 from .prompts import DEFAULT_PROMPTS
 from .paths import STATIC_DIR, data
 
@@ -47,6 +47,8 @@ DEFAULTS = {
     "mass_action": "tag",
     "mass_describe": "",
     "mass_search": "",
+    "mass_limit": 0,
+    "mass_order": "oldest",
     "edit_fields": [],
     "edit_prompt": "",
     "replace_find": "",
@@ -70,7 +72,7 @@ RESET_GROUPS = {
     "nadeshiko": ["nadeshiko_api_key", "mal_profile"],
     "media": ["media_field", "media_search_field", "media_categories", "media_fallback", "media_furigana", "media_missing"],
     "mass": ["autotag_tags", "autotag_min", "autotag_max", "autotag_decks", "autotag_mode", "autotag_prompt",
-             "mass_action", "mass_describe", "mass_search", "edit_fields", "edit_prompt", "replace_find",
+             "mass_action", "mass_describe", "mass_search", "mass_limit", "mass_order", "edit_fields", "edit_prompt", "replace_find",
              "replace_with", "replace_fields", "replace_regex", "replace_case", "media_replace",
              "mass_media_categories", "mass_media_fallback", "mass_media_furigana", "mass_media_missing"],
 }
@@ -157,6 +159,13 @@ def set_settings(data: dict = Body(...)):
             continue
         if k in ("media_missing", "mass_media_missing"):
             v = str(v or "")[:media.MISSING_CHARS]
+        if k == "mass_order" and v not in massupdate.ORDERS:
+            continue
+        if k == "mass_limit":
+            try:
+                v = max(0, int(v or 0))
+            except (TypeError, ValueError):
+                continue
         if k in DEFAULTS:
             s[k] = v
     if data.get("clear_openai_key"):
@@ -276,21 +285,45 @@ def anki_create_notetype(data: dict = Body(...)):
         raise HTTPException(400, str(e))
 
 
+MEDIA_STOPPED = set()  # Fill media runs the page stopped; their searches still waiting give up
+
+
+class _Stopped(Exception):
+    pass
+
+
 @app.post("/api/media/find")
 def media_find(data: dict = Body(...)):
     s = load_settings()
     term = media.search_term(data.get("text", "")) if data.get("clean", True) else (data.get("text") or "").strip()
+    run = str(data.get("run") or "")
+
+    def check():
+        if run and run in MEDIA_STOPPED:
+            raise _Stopped()
     try:
-        out = media.find(s["nadeshiko_api_key"], term, data.get("categories") or [], nadeshiko.my_ids(), bool(data.get("fallback")))
+        check()
+        out = media.find(s["nadeshiko_api_key"], term, data.get("categories") or [], nadeshiko.my_ids(),
+                         bool(data.get("fallback")), check)
     except media.MediaError as e:
         raise HTTPException(400, str(e))
+    except _Stopped:
+        raise HTTPException(409, "Stopped.")
     return {"term": term, **out}
+
+
+@app.post("/api/media/stop")
+def media_stop(data: dict = Body(...)):
+    if len(MEDIA_STOPPED) > 100:
+        MEDIA_STOPPED.clear()
+    MEDIA_STOPPED.add(str(data.get("run") or ""))
+    return {"stopped": True}
 
 
 @app.get("/api/media/status")
 def media_status():
     s = load_settings()
-    return {"has_key": bool(s["nadeshiko_api_key"]), "my_anime": len(nadeshiko.my_ids())}
+    return {"has_key": bool(s["nadeshiko_api_key"]), "my_anime": len(nadeshiko.my_ids()), "wait": ratelimit.waiting()}
 
 
 def _args(d):
@@ -372,7 +405,7 @@ def mass_write_search(data: dict = Body(...)):
 
 @app.post("/api/mass/find")
 def mass_find(data: dict = Body(...)):
-    return _mass_call(massupdate.find, data.get("decks"), data.get("search", ""))
+    return _mass_call(massupdate.find, data.get("decks"), data.get("search", ""), data.get("limit"), data.get("order"))
 
 
 @app.post("/api/mass/start")
@@ -380,7 +413,8 @@ def mass_start(data: dict = Body(...)):
     s = load_settings()
     try:
         started = _mass_call(massupdate.start, data.get("action"), data.get("provider") or s["provider"], s,
-                             data.get("decks"), data.get("search", ""), data.get("options") or {}, data.get("skip"))
+                             data.get("decks"), data.get("search", ""), data.get("options") or {}, data.get("skip"),
+                             data.get("limit"), data.get("order"))
     except (TypeError, ValueError):
         raise HTTPException(400, "Bad note list.")
     if not started:

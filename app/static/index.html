@@ -172,6 +172,7 @@ code{font-family:var(--mono);font-size:12.5px;background:var(--code);padding:1px
 .numrow{gap:16px}
 .numrow > label{flex:0 0 auto;display:flex;gap:8px;align-items:center;font-weight:500;margin:0}
 .numrow input{width:76px}
+.numrow select{width:auto}
 .tagcell{display:flex;flex-wrap:wrap;gap:4px;min-width:140px}
 .badge.gone{background:var(--bad-soft);color:var(--bad);text-decoration:line-through}
 #massTable td{vertical-align:top}
@@ -379,6 +380,15 @@ input.mono{font-family:var(--mono);font-size:13px}
       <label for="massSearch">Anki search</label>
       <input id="massSearch" type="text" spellcheck="false" class="mono" placeholder="Blank = every note in the decks">
       <div class="hint" id="massExplain">The same search as in Anki's Browse window. You can type it yourself.</div>
+      <div class="row numrow" style="margin-top:8px">
+        <label for="massLimit">Only <input id="massLimit" type="number" min="0" step="1" placeholder="all"> notes</label>
+        <select id="massOrder" aria-label="Which notes to keep">
+          <option value="oldest">oldest added first</option>
+          <option value="newest">newest added first</option>
+          <option value="random">random</option>
+        </select>
+      </div>
+      <div class="hint">Anki search can't pick a number of notes, so the app does. Blank = every match.</div>
       <div class="toolbar" style="margin-top:8px"><button id="massFind">Find notes</button><span class="count" id="massFound"></span></div>
       <div id="massFindStatus"></div>
       <details id="massPick" class="tdetails" hidden>
@@ -1232,8 +1242,10 @@ function renderMediaBar(){
   const target = $("#mediaField").value, info = state.mediaInfo;
   const n = state.cards.filter(c => c.include).length;
   const btn = $("#mediaFill");
-  btn.textContent = n ? `Fill media for ${n} selected card${n===1?"":"s"}` : "Fill media";
-  btn.disabled = !n || !target || !info.has_key || state.mediaRunning;
+  const run = state.mediaRun;
+  btn.textContent = run ? (run.stopped ? "Stopping..." : "Stop") : n ? `Fill media for ${n} selected card${n===1?"":"s"}` : "Fill media";
+  btn.classList.toggle("primary", !run); btn.classList.toggle("danger", !!run);
+  btn.disabled = run ? run.stopped : !n || !target || !info.has_key;
   let msg;
   if (!info.has_key) msg = 'Add your Nadeshiko API key in the <button class="link" data-goto="nadeshikoTab">Nadeshiko tab</button> first.';
   else if (!target) msg = 'This note type has no Media field, so media can\'t be attached. <button class="link" data-guide="guide-notetype">Note type setup guide</button>';
@@ -1247,7 +1259,7 @@ function renderMediaBar(){
 }
 
 // Clip picker, shared by Create cards and Update cards: the chosen sentence with its clip,
-// Next sentence, Remove and a search box. md = {term, candidates, idx (-1 = none), error}.
+// Previous / Next sentence, Remove and a search box. md = {term, candidates, idx (-1 = none), error}.
 // With o.more, a lone sentence gets "Other sentences" (searched only when asked, to save requests).
 function clipPicker(md, o){
   if (o.busy) return `<div class="mempty"><span class="spin"></span> Searching Nadeshiko...</div>`;
@@ -1261,13 +1273,14 @@ function clipPicker(md, o){
     <div><div class="ja">${(o.furi && m.ja_ruby) || m.ja_html}</div><div class="en">${esc(m.en)}${m.en_machine ? " (machine translated)" : ""}</div>
       <div class="src">${m.mine ? "★ Your anime: " : "Other title: "}${esc(m.source)}</div>
       <div class="btns">${o.more && total < 2 ? '<button class="small mmore">Other sentences</button>'
-        : `<button class="small mnext" ${total < 2 ? "disabled" : ""}>Next sentence (${md.idx + 1}/${total})</button>`}
+        : `<button class="small mprev" ${total < 2 ? "disabled" : ""}>Previous</button><button class="small mnext" ${total < 2 ? "disabled" : ""}>Next sentence (${md.idx + 1}/${total})</button>`}
         <button class="small mremove">Remove</button></div>${again}</div></div>`;
 }
 // o.pick(idx) chooses a sentence (-1 = remove), o.search(term) looks up another word, o.more() finds more.
 function wireClipPicker(el, md, o){
   const on = (s, fn) => { const b = el.querySelector(s); if (b) b.onclick = fn; };
   on(".mnext", () => o.pick((md.idx + 1) % md.candidates.length));
+  on(".mprev", () => o.pick((md.idx - 1 + md.candidates.length) % md.candidates.length));
   on(".mremove", () => o.pick(-1));
   on(".mmore", () => o.more());
   const inp = el.querySelector(".mterm"), go = () => o.search(inp.value.trim());
@@ -1284,48 +1297,69 @@ function wireMediaCell(td, c){
 function updateMediaRow(c){
   const fields = state.reviewFields || state.fields, mj = fields.indexOf($("#mediaField").value);
   const tr = $(`#table tr[data-i="${state.cards.indexOf(c)}"]`);
-  if (!tr || mj < 0) return renderTable();
+  if (!tr || mj < 0 || !(c.media || c.mediaBusy)) return renderTable();  // no picker: back to the plain cell
   const td = tr.children[2 + mj];
   td.className = "mtd"; td.innerHTML = mediaCell(c); wireMediaCell(td, c);
 }
 
+// Nadeshiko allows 150 requests a minute; the server waits for a free slot instead of failing.
+const limitWait = secs => secs > 0 ? ` Waiting for Nadeshiko's limit (150 a minute), about ${secs} s...` : "";
 async function findMedia(cards, term, single){
   const kinds = mediaKinds();
   if (!kinds.length) return notice("#mediaStatus", "warn", "Tick at least one kind of media under Options.");
+  if (state.mediaRun) return;
   const fields = state.reviewFields || state.fields, sj = fields.indexOf($("#mediaSearchField").value);
   const fallback = $("#mediaFallback").checked;
-  state.mediaRunning = true; renderMediaBar();
+  const run = state.mediaRun = {id: String(Date.now()) + Math.random().toString(36).slice(2), stopped: false, wait: 0};
+  renderMediaBar();
   let done = 0, found = 0, stop = null;
   const queue = cards.slice();
-  const progress = () => { if (!single) notice("#mediaStatus", "good", `<span class="spin"></span> Finding sentences... ${done} of ${cards.length}`); };
+  const progress = () => { if (!single) notice("#mediaStatus", "good", `<span class="spin"></span> Finding sentences... ${done} of ${cards.length}${limitWait(run.wait)}`); };
   progress();
+  const poll = setInterval(async () => {
+    try { run.wait = (await api("/api/media/status")).wait || 0; progress(); } catch (e) {}
+  }, 1500);
   async function worker(){
-    while (queue.length && !stop){
-      const c = queue.shift();
+    while (queue.length && !stop && !run.stopped){
+      const c = queue.shift(), before = c.media;
       c.mediaBusy = true; updateMediaRow(c);
       try {
         const r = await post("/api/media/find", term !== undefined
-          ? {text: term, clean: false, categories: kinds, fallback}
-          : {text: c.fields[Math.max(sj, 0)] || "", categories: kinds, fallback});
+          ? {text: term, clean: false, categories: kinds, fallback, run: run.id}
+          : {text: c.fields[Math.max(sj, 0)] || "", categories: kinds, fallback, run: run.id});
         c.media = {term: r.term, candidates: r.candidates, idx: r.candidates.length ? 0 : -1, where: r.where};
         if (r.candidates.length) found++;
+        done++;
       } catch (e) {
-        c.media = {term: term ?? (c.fields[Math.max(sj, 0)] || "").replace(/<[^>]+>/g, "").trim(), candidates: [], idx: -1, error: e.message};
-        if (/API key|limit|busy|reach/i.test(e.message)) stop = e.message;
+        if (run.stopped) c.media = before;  // stopped while waiting: keep what the card had
+        else {
+          c.media = {term: term ?? (c.fields[Math.max(sj, 0)] || "").replace(/<[^>]+>/g, "").trim(), candidates: [], idx: -1, error: e.message};
+          if (/API key|limit|busy|reach/i.test(e.message)) stop = e.message;
+          done++;
+        }
       }
-      c.mediaBusy = false; applyMedia(c); updateMediaRow(c);
-      done++; progress();
+      c.mediaBusy = false; if (c.media) applyMedia(c); updateMediaRow(c);
+      progress();
     }
   }
-  await Promise.all([worker(), worker(), worker()]);
-  state.mediaRunning = false;
-  if (stop) notice("#mediaStatus", "bad", esc(stop));
+  try { await Promise.all([worker(), worker(), worker()]); }
+  finally { clearInterval(poll); state.mediaRun = null; }
+  const sum = `Found a sentence for ${found} of ${done} card${done===1?"":"s"}.`;
+  if (stop) notice("#mediaStatus", "bad", esc(stop) + (done ? " " + sum : ""));
+  else if (run.stopped) notice("#mediaStatus", "warn", `Stopped. ${sum} The other ${cards.length - done} were not searched.`);
   else if (!single) notice("#mediaStatus", found === cards.length ? "good" : "warn",
     `Found a sentence for ${found} of ${cards.length} card${cards.length===1?"":"s"}.` + (found < cards.length ? " For the others, try another word in the row, or allow other titles and kinds under Options." : ""));
   else notice("#mediaStatus");
   renderMediaBar();
 }
+async function stopMedia(){
+  const run = state.mediaRun;
+  if (!run || run.stopped) return;
+  run.stopped = true; renderMediaBar();
+  try { await post("/api/media/stop", {run: run.id}); } catch (e) {}
+}
 $("#mediaFill").onclick = () => {
+  if (state.mediaRun) return stopMedia();
   const sel = state.cards.filter(c => c.include);
   const fresh = sel.filter(c => !chosen(c));
   if (fresh.length < sel.length && !confirm(`${sel.length - fresh.length} of the selected cards already have media.\nOK = find new media for all ${sel.length}, Cancel = only the ${fresh.length} without media.`)) {
@@ -1463,6 +1497,7 @@ function tagValues(){
   if (!("autotag_tags" in state.settings)) return {};  // settings not loaded yet: don't overwrite them with blanks
   const out = {autotag_tags: tagList(), autotag_mode: tagMode(), autotag_prompt: $("#tagPrompt").value,
     mass_action: massAction(), mass_describe: $("#massDescribe").value, mass_search: $("#massSearch").value,
+    mass_limit: massLimit(), mass_order: $("#massOrder").value,
     edit_prompt: $("#editPrompt").value, replace_find: $("#replaceFind").value, replace_with: $("#replaceWith").value,
     replace_regex: $("#replaceRegex").checked, replace_case: $("#replaceCase").checked, media_replace: $("#mediaReplace").checked,
     mass_media_categories: [...$("#massMediaKinds").querySelectorAll("input:checked")].map(i => i.value),
@@ -1485,6 +1520,8 @@ function fillTagForm(s){
   a.checked = true;
   $("#massDescribe").value = s.mass_describe || "";
   $("#massSearch").value = s.mass_search || "";
+  $("#massLimit").value = s.mass_limit || "";
+  $("#massOrder").value = s.mass_order || "oldest";
   $("#editPrompt").value = s.edit_prompt || "";
   $("#replaceFind").value = s.replace_find || "";
   $("#replaceWith").value = s.replace_with || "";
@@ -1590,6 +1627,9 @@ let massFindTimer = null;
 function massFindSoon(){ clearTimeout(massFindTimer); massFindTimer = setTimeout(() => massFind(true), 700); }
 $("#massSearch").addEventListener("input", () => { remember(); $("#massExplain").textContent = "The same search as in Anki's Browse window. You can type it yourself."; massFindSoon(); });
 $("#massSearch").addEventListener("keydown", e => { if (e.key === "Enter") massFind(); });
+function massLimit(){ const v = $("#massLimit").value.trim(); return /^\d+$/.test(v) ? +v : 0; }
+$("#massLimit").addEventListener("input", () => { remember(); massFindSoon(); });
+$("#massOrder").addEventListener("change", () => { remember(); massFind(true); });
 let massFindSeq = 0;
 async function massFind(quiet){
   clearTimeout(massFindTimer);
@@ -1601,13 +1641,14 @@ async function massFind(quiet){
   const seq = ++massFindSeq;
   if (!quiet) notice("#massFindStatus", "good", '<span class="spin"></span> Searching Anki...');
   try {
-    const r = await post("/api/mass/find", {decks: tagChosenDecks(), search: $("#massSearch").value});
+    const r = await post("/api/mass/find", {decks: tagChosenDecks(), search: $("#massSearch").value,
+      limit: massLimit(), order: $("#massOrder").value});
     if (seq !== massFindSeq) return;  // a newer search already started
     state.mass.found = r; state.mass.fields = r.fields;
     // unticked notes stay unticked while the search still finds them
     const listed = new Set(r.notes.map(n => n.id));
     state.mass.skip = new Set([...state.mass.skip].filter(id => listed.has(id)));
-    $("#massFound").textContent = `${plural(r.count, "note")} match`;
+    $("#massFound").textContent = r.total > r.count ? `${r.count} of ${plural(r.total, "matching note")}` : `${plural(r.count, "note")} match`;
     renderMassPick();
     notice("#massFindStatus", r.count ? "good" : "warn", r.count
       ? "For example: " + r.sample.filter(Boolean).map(t => `<b>${esc(t.slice(0, 40))}</b>`).join(", ")
@@ -1732,7 +1773,8 @@ $("#massRun").onclick = async () => {
   notice("#massApplyStatus"); notice("#massUndoStatus");
   try {
     renderMassState(await post("/api/mass/start", {action: massAction(), provider: $("#provider").value,
-      decks: tagChosenDecks(), search: $("#massSearch").value, options: massOptions(), skip: [...state.mass.skip]}));
+      decks: tagChosenDecks(), search: $("#massSearch").value, options: massOptions(), skip: [...state.mass.skip],
+      limit: massLimit(), order: $("#massOrder").value}));
     massWatch();
   } catch (e) { notice("#massStatus", "bad", esc(e.message)); }
 };
@@ -1760,7 +1802,7 @@ function renderMassState(v){
   if (u) $("#massUndoInfo").textContent = `${ACTION_NAMES[u.action] || "Changes"} on ${plural(u.count, "note")}, ${new Date(u.time * 1000).toLocaleString()}`;
   if (v.running){
     const what = v.phase === "ai" ? `Asking the AI... ${v.done} of ${v.total} notes`
-      : v.phase === "media" ? `Finding clips on Nadeshiko... ${v.done} of ${v.total} notes` : "Reading notes from Anki...";
+      : v.phase === "media" ? `Finding clips on Nadeshiko... ${v.done} of ${v.total} notes.${limitWait(v.wait)}` : "Reading notes from Anki...";
     notice("#massStatus", "good", `<span class="spin"></span> ${what}` + (v.phase === "ai" && $("#provider").value !== "openai" ? " (subscription options can take a minute or two)" : ""));
     $("#massReview").hidden = true;
     return;
