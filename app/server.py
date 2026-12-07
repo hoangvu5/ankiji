@@ -46,6 +46,8 @@ DEFAULTS = {
     "mass_action": "tag",
     "mass_describe": "",
     "mass_search": "",
+    "mass_limit": 0,
+    "mass_order": "oldest",
     "edit_fields": [],
     "edit_prompt": "",
     "replace_find": "",
@@ -68,7 +70,7 @@ RESET_GROUPS = {
     "nadeshiko": ["nadeshiko_api_key", "mal_profile"],
     "media": ["media_field", "media_search_field", "media_categories", "media_fallback", "media_furigana"],
     "mass": ["autotag_tags", "autotag_min", "autotag_max", "autotag_decks", "autotag_mode", "autotag_prompt",
-             "mass_action", "mass_describe", "mass_search", "edit_fields", "edit_prompt", "replace_find",
+             "mass_action", "mass_describe", "mass_search", "mass_limit", "mass_order", "edit_fields", "edit_prompt", "replace_find",
              "replace_with", "replace_fields", "replace_regex", "replace_case", "media_replace",
              "mass_media_categories", "mass_media_fallback", "mass_media_furigana"],
 }
@@ -153,6 +155,13 @@ def set_settings(data: dict = Body(...)):
             continue
         if k == "mass_action" and v not in massupdate.ACTIONS:
             continue
+        if k == "mass_order" and v not in massupdate.ORDERS:
+            continue
+        if k == "mass_limit":
+            try:
+                v = max(0, int(v or 0))
+            except (TypeError, ValueError):
+                continue
         if k in DEFAULTS:
             s[k] = v
     if data.get("clear_openai_key"):
@@ -392,7 +401,7 @@ def mass_write_search(data: dict = Body(...)):
 
 @app.post("/api/mass/find")
 def mass_find(data: dict = Body(...)):
-    return _mass_call(massupdate.find, data.get("decks"), data.get("search", ""))
+    return _mass_call(massupdate.find, data.get("decks"), data.get("search", ""), data.get("limit"), data.get("order"))
 
 
 @app.post("/api/mass/start")
@@ -400,7 +409,8 @@ def mass_start(data: dict = Body(...)):
     s = load_settings()
     try:
         started = _mass_call(massupdate.start, data.get("action"), data.get("provider") or s["provider"], s,
-                             data.get("decks"), data.get("search", ""), data.get("options") or {}, data.get("skip"))
+                             data.get("decks"), data.get("search", ""), data.get("options") or {}, data.get("skip"),
+                             data.get("limit"), data.get("order"))
     except (TypeError, ValueError):
         raise HTTPException(400, "Bad note list.")
     if not started:
