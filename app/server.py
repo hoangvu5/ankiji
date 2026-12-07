@@ -8,7 +8,7 @@ from typing import List
 from fastapi import Body, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 
-from . import anki, autotag, extract, llm, massupdate, media, nadeshiko, notetypes
+from . import anki, autotag, extract, llm, massupdate, media, nadeshiko, notetypes, ratelimit
 from .prompts import DEFAULT_PROMPTS
 from .paths import STATIC_DIR, data
 
@@ -281,21 +281,45 @@ def anki_create_notetype(data: dict = Body(...)):
         raise HTTPException(400, str(e))
 
 
+MEDIA_STOPPED = set()  # Fill media runs the page stopped; their searches still waiting give up
+
+
+class _Stopped(Exception):
+    pass
+
+
 @app.post("/api/media/find")
 def media_find(data: dict = Body(...)):
     s = load_settings()
     term = media.search_term(data.get("text", "")) if data.get("clean", True) else (data.get("text") or "").strip()
+    run = str(data.get("run") or "")
+
+    def check():
+        if run and run in MEDIA_STOPPED:
+            raise _Stopped()
     try:
-        out = media.find(s["nadeshiko_api_key"], term, data.get("categories") or [], nadeshiko.my_ids(), bool(data.get("fallback")))
+        check()
+        out = media.find(s["nadeshiko_api_key"], term, data.get("categories") or [], nadeshiko.my_ids(),
+                         bool(data.get("fallback")), check)
     except media.MediaError as e:
         raise HTTPException(400, str(e))
+    except _Stopped:
+        raise HTTPException(409, "Stopped.")
     return {"term": term, **out}
+
+
+@app.post("/api/media/stop")
+def media_stop(data: dict = Body(...)):
+    if len(MEDIA_STOPPED) > 100:
+        MEDIA_STOPPED.clear()
+    MEDIA_STOPPED.add(str(data.get("run") or ""))
+    return {"stopped": True}
 
 
 @app.get("/api/media/status")
 def media_status():
     s = load_settings()
-    return {"has_key": bool(s["nadeshiko_api_key"]), "my_anime": len(nadeshiko.my_ids())}
+    return {"has_key": bool(s["nadeshiko_api_key"]), "my_anime": len(nadeshiko.my_ids()), "wait": ratelimit.waiting()}
 
 
 def _args(d):

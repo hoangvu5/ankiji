@@ -2,9 +2,10 @@
 for a card, preferring the anime ticked in the Nadeshiko tab."""
 import html
 import re
-import time
 
 import requests
+
+from . import ratelimit
 
 SEARCH_URL = "https://api.nadeshiko.co/v1/search"
 SEGMENT_URL = "https://api.nadeshiko.co/v1/media/segments/"
@@ -33,8 +34,17 @@ def search_term(value):
     return ""
 
 
-def _post(key, body, url=SEARCH_URL):
-    for attempt in range(4):
+def _retry_after(r):
+    try:
+        return min(max(float(r.headers.get("Retry-After")), 1.0), 120.0)
+    except (TypeError, ValueError):
+        return ratelimit.PAUSE
+
+
+def _post(key, body, url=SEARCH_URL, check=None):
+    """check() may raise while waiting for the rate limit, to stop a cancelled job."""
+    for attempt in range(6):
+        ratelimit.acquire(check)
         try:
             if body is None:
                 r = requests.get(url, headers={"Authorization": "Bearer " + key}, timeout=30)
@@ -43,9 +53,9 @@ def _post(key, body, url=SEARCH_URL):
         except requests.RequestException as e:
             raise MediaError(f"Couldn't reach Nadeshiko: {e}")
         if r.status_code == 429:
-            if "quota" in r.text.lower() or attempt == 3:
-                raise MediaError("Nadeshiko's request limit was reached (150 a minute, 5,000 a month). Try again later.")
-            time.sleep(3 * (attempt + 1))
+            if "quota" in r.text.lower() or "month" in r.text.lower():
+                raise MediaError("Nadeshiko's monthly limit (5,000 requests) was reached. Try again next month.")
+            ratelimit.pause(_retry_after(r))  # the per-minute limit: wait it out
             continue
         if r.status_code in (401, 403):
             raise MediaError("Nadeshiko rejected the API key. Check it in the Nadeshiko tab.")
@@ -54,7 +64,7 @@ def _post(key, body, url=SEARCH_URL):
         if not r.ok:
             return {"segments": []} if body is not None else {}  # not accepted or not found: no result
         return r.json()
-    raise MediaError("Nadeshiko is busy. Try again in a minute.")
+    raise MediaError("Nadeshiko kept saying it is busy (150 requests a minute). Try again in a few minutes.")
 
 
 def _candidate(seg, names, mine):
@@ -187,7 +197,7 @@ def rename(value, saved):
     return value
 
 
-def _search(key, term, exact, categories, include=None, prefer=None):
+def _search(key, term, exact, categories, include=None, prefer=None, check=None):
     # languages=[]: match the Japanese line only, not the translations
     filters = {"category": categories, "contentRating": ["SAFE", "SUGGESTIVE"], "languages": []}
     if include:
@@ -195,7 +205,7 @@ def _search(key, term, exact, categories, include=None, prefer=None):
     body = {"query": {"search": term, "exactMatch": exact}, "take": TAKE, "filters": filters, "include": ["media"]}
     if prefer:
         body["preferMedia"] = prefer[:120]
-    res = _post(key, body)
+    res = _post(key, body, check=check)
     segs = res.get("segments") or []
     names = (res.get("includes") or {}).get("media") or {}
     # human subtitles and short lines first, otherwise keep Nadeshiko's order
@@ -204,7 +214,7 @@ def _search(key, term, exact, categories, include=None, prefer=None):
     return segs, names
 
 
-def find(key, term, categories, my_ids, fallback):
+def find(key, term, categories, my_ids, fallback, check=None):
     """Return {"candidates": [...], "where": "mine" | "other" | "none"}."""
     if not key:
         raise MediaError("Add your Nadeshiko API key in the Nadeshiko tab first.")
@@ -228,7 +238,7 @@ def find(key, term, categories, my_ids, fallback):
     out, seen = [], set()
     for exact in (True, False):  # exact phrase first, then looser
         for _, opts in steps:
-            segs, names = _search(key, term, exact, categories, **opts)
+            segs, names = _search(key, term, exact, categories, check=check, **opts)
             for s in segs:
                 if stem not in s["textJa"]["content"]:
                     continue
@@ -257,9 +267,9 @@ def files_to_store(cards_fields, media_files):
     return out
 
 
-def segment(key, sid, my_ids=()):
+def segment(key, sid, my_ids=(), check=None):
     """The same sentence again by its ID, or None when Nadeshiko no longer has it."""
-    seg = _post(key, None, SEGMENT_URL + sid)
+    seg = _post(key, None, SEGMENT_URL + sid, check)
     if not seg.get("publicId") or not (seg.get("urls") or {}).get("videoUrl"):
         return None
     return _candidate(seg, {}, set(my_ids))

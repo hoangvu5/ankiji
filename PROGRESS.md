@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-06: Wait for Nadeshiko's per-minute limit
+
+All Nadeshiko requests share a limiter (140 a minute) and wait out a 429 instead of failing, so big
+jobs slow down rather than stop halfway. Cancel in Update cards and the new Stop in Fill media end a
+wait at once (was up to 18 s) and keep what was found. Verified with a fake Nadeshiko (lower limits,
+429s) and fake AnkiConnect, API and browser. Not verified yet: real Nadeshiko 429 responses.
+
 ## 2026-12-06: Only N notes in Update cards
 
 Under the Anki search, "Only [N] notes" with oldest added first, newest added first or random keeps
