@@ -432,13 +432,14 @@ def _do_media(notes, opt, settings, job):
     replace = bool(opt.get("replace"))
     cats = settings.get("mass_media_categories") or ["ANIME"]
     fallback = bool(settings.get("mass_media_fallback", True))
+    missing = str(settings.get("mass_media_missing") or "")
     mine = nadeshiko.my_ids()
     counts = {"no_field": 0, "had_media": 0, "same": 0}
     todo = []
     for n in notes:
         if target not in n["fields"]:
             counts["no_field"] += 1
-        elif n["fields"][target].strip() and not replace:
+        elif n["fields"][target].strip() and not replace and not media.is_missing(n["fields"][target], missing):
             counts["had_media"] += 1
         else:
             todo.append(n)
@@ -476,7 +477,7 @@ def _do_media(notes, opt, settings, job):
             row = _row(n, fields={target: [n["fields"][target], n["fields"][target]]},
                        media={"field": target, "term": term, "candidates": found, "idx": 0 if found else -1,
                               "same": same, "error": error})
-            _media_pick(row, furigana)
+            _media_pick(row, furigana, missing)
             if row["status"] == "change" and not _changed(*row["fields"][target]):
                 counts["same"] += 1
                 continue
@@ -486,12 +487,17 @@ def _do_media(notes, opt, settings, job):
     return rows, {**counts, "not_done": len(todo) - done, "error": stop}
 
 
-def _media_pick(row, furigana):
-    """Set a media row's new field value from its chosen sentence (row["media"]["idx"], -1 = none)."""
+def _media_pick(row, furigana, missing=""):
+    """Set a media row's new field value from its chosen sentence (row["media"]["idx"], -1 = none).
+    missing: text for the field when nothing was found ("" = leave the field as it is)."""
     md = row["media"]
     target = md["field"]
     old = row["fields"][target][0]
     c = md["candidates"][md["idx"]] if md["idx"] >= 0 else None
+    if not c and missing.strip() and not md.get("error") and not md["candidates"]:
+        row.update(status="change", reason="", fields={target: [old, media.missing_html(missing)]}, files={},
+                   note="No sentence found, so your placeholder goes in.")
+        return
     if not c:
         reason = md.get("error") or ("Media removed." if md["candidates"] else None) or (f'No sentence found for "{md["term"]}".' if md["term"] else "The word field is empty.")
         row.update(status="failed", reason=reason, fields={target: [old, old]}, files={}, note="")
@@ -517,7 +523,7 @@ def _clean_candidate(c):
     return {**out, "video": video, "video_file": name, "mine": bool(out["mine"])}
 
 
-def pick(note_id, term, candidates, idx, furigana, searched=False):
+def pick(note_id, term, candidates, idx, furigana, searched=False, missing=""):
     """Choose another sentence for one row of an Attach media clip preview.
     candidates: the row's own list, or a new search's (with its term and searched=True)."""
     cands = [_clean_candidate(c) for c in candidates or []]
@@ -540,7 +546,7 @@ def pick(note_id, term, candidates, idx, furigana, searched=False):
         elif md["candidates"] != cands:
             raise MassError("Preview again: this row has changed.")
         md["idx"] = idx
-        _media_pick(row, furigana)
+        _media_pick(row, furigana, missing)
         return json.loads(json.dumps(row))
 
 

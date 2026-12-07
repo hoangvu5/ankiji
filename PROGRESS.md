@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-06: Placeholder when no media is found
+
+Both media options (Create cards Fill media, Update cards Attach media clip) take an optional text such
+as "Media not found" that goes in the field when Nadeshiko has no sentence. Update cards searches
+notes holding it again next time. Verified with fake AnkiConnect and fake Nadeshiko, API and browser.
+Not verified yet: applying to the real Anki.
+
 ## 2026-12-06: Wait for Nadeshiko's per-minute limit
 
 All Nadeshiko requests share a limiter (140 a minute) and wait out a 429 instead of failing, so big

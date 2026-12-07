@@ -37,6 +37,7 @@ DEFAULTS = {
     "media_categories": ["ANIME"],
     "media_fallback": True,
     "media_furigana": False,
+    "media_missing": "",       # put in the field when no sentence is found ("" = leave it empty)
     "autotag_tags": [],
     "autotag_min": 1,
     "autotag_max": 3,
@@ -59,6 +60,7 @@ DEFAULTS = {
     "mass_media_categories": ["ANIME"],
     "mass_media_fallback": True,
     "mass_media_furigana": False,
+    "mass_media_missing": "",
 }
 
 RESET_GROUPS = {
@@ -68,11 +70,11 @@ RESET_GROUPS = {
     "key": ["openai_api_key"],
     "display": ["theme", "pdf_mode"],
     "nadeshiko": ["nadeshiko_api_key", "mal_profile"],
-    "media": ["media_field", "media_search_field", "media_categories", "media_fallback", "media_furigana"],
+    "media": ["media_field", "media_search_field", "media_categories", "media_fallback", "media_furigana", "media_missing"],
     "mass": ["autotag_tags", "autotag_min", "autotag_max", "autotag_decks", "autotag_mode", "autotag_prompt",
              "mass_action", "mass_describe", "mass_search", "mass_limit", "mass_order", "edit_fields", "edit_prompt", "replace_find",
              "replace_with", "replace_fields", "replace_regex", "replace_case", "media_replace",
-             "mass_media_categories", "mass_media_fallback", "mass_media_furigana"],
+             "mass_media_categories", "mass_media_fallback", "mass_media_furigana", "mass_media_missing"],
 }
 
 _lock = threading.Lock()
@@ -155,6 +157,8 @@ def set_settings(data: dict = Body(...)):
             continue
         if k == "mass_action" and v not in massupdate.ACTIONS:
             continue
+        if k in ("media_missing", "mass_media_missing"):
+            v = str(v or "")[:media.MISSING_CHARS]
         if k == "mass_order" and v not in massupdate.ORDERS:
             continue
         if k == "mass_limit":
@@ -439,10 +443,11 @@ def mass_apply(data: dict = Body(...)):
 
 @app.post("/api/mass/pick")
 def mass_pick(data: dict = Body(...)):
+    s = load_settings()
     try:
         return _mass_call(massupdate.pick, data.get("id"), data.get("term"), data.get("candidates"),
-                          data.get("idx", 0), bool(load_settings().get("mass_media_furigana")),
-                          bool(data.get("searched")))
+                          data.get("idx", 0), bool(s.get("mass_media_furigana")),
+                          bool(data.get("searched")), s.get("mass_media_missing") or "")
     except (TypeError, ValueError):
         raise HTTPException(400, "Bad sentence.")
 
