@@ -110,6 +110,7 @@ Install notes for the user (Windows):
 - Single page, sections: 1 Material, 2 Prompt, 3 Destination, 4 Generation, 5 Review, then send. The "setup guide for this AI" link under the AI dropdown only shows when the provider check fails. AI settings in a slide-out drawer.
 - **Theme**: System (default, follows Windows) / Light / Dark, via CSS variables on `:root`, dark under `prefers-color-scheme` guarded by `:root:not([data-theme="light"])` and under `:root[data-theme="dark"]`. Saved in settings and cached in localStorage (applied in `<head>` to avoid a flash).
 - Paste a screenshot anywhere (Ctrl+V) to add it as material.
+- `GET /` sends `Cache-Control: no-cache`: without it Edge kept showing the old page after an update (heuristic caching from Last-Modified). The ETag keeps the check cheap.
 - Generating again asks whether to append to or replace the cards in the review list.
 
 ## Nadeshiko tab

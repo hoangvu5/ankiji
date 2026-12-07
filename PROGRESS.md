@@ -1,5 +1,10 @@
 # Progress
 
+## 2026-12-07: Always load the newest page
+
+After an update the app window kept showing the old page (Edge cached it). The page is now sent with
+`Cache-Control: no-cache`, so the browser checks for a newer one every time. Verified with a test client.
+
 ## 2026-12-06: Placeholder when no media is found
 
 Both media options (Create cards Fill media, Update cards Attach media clip) take an optional text such
