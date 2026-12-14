@@ -13,6 +13,7 @@ Used by the handwriting card of the Japanese note type. It bundles two things:
 - **Reference stroke patterns** generated from **KanjiVG**, https://kanjivg.tagaini.net
   Copyright (c) 2009-2026 Ulrich Apel.
   Licensed under Creative Commons Attribution-Share Alike 3.0, https://creativecommons.org/licenses/by-sa/3.0/
+  Changes: strokes are sampled to points and normalized. Kanji beyond the first 2,213 were added from release r20260714 with `tools/add_kanji_patterns.js`.
   If you share a changed version of these patterns, it must use the same license.
 
 ## Services Ankiji talks to

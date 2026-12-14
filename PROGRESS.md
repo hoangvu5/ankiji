@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-13: Many more kanji on the handwriting card
+
+The handwriting file knew 2,213 kanji; it now has 6,441 from KanjiVG, still offline, including all of
+JIS level 1 and 2. A kanji it still doesn't know can be written without grading. Kana stay filled in.
+Verified in a browser with the real card and simulated writing (common, added, unknown, kana). Not
+verified yet: real finger writing and AnkiMobile.
+
 ## 2026-12-07: Always load the newest page
 
 After an update the app window kept showing the old page (Edge cached it). The page is now sent with

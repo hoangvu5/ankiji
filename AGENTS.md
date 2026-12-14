@@ -54,6 +54,7 @@ app/paths.py         bundle vs data folders (source run and packaged .exe)
 app/prompts.py       built-in card prompts (the user's Japanese one, and a Mandarin one for a Vietnamese HSK 1-2 learner)
 app/notetypes.py     ready-made note types (Japanese Card Format, Mandarin Card Format): fields, templates, CSS, one-click create
 app/static/_kanjicanvas.js  KanjiCanvas handwriting lib + patterns (MIT), copied from the user's Anki media folder
+tools/add_kanji_patterns.js  adds the KanjiVG kanji the handwriting file lacks (Node, run by hand)
 build.bat            builds the .exe and dist\Ankiji.zip
 assets/icon.ico      app icon (made with Pillow)
 nadeshiko_cache.json created at runtime; every anime already searched, plus the user's ticks
@@ -163,6 +164,7 @@ Changes many notes already in Anki at once. Flow: decks, which notes (Anki searc
 ## Ready-made note types
 
 - `notetypes.py` holds the user's Japanese templates (pasted by the user) with ONE change: "Get clip" calls the shareable Shortcut "Ankiji Nadeshiko" instead of the user's personal "Nadeshiko Clip"; "Browse" links to nadeshiko.co.
+- Handwriting kanji: `_kanjicanvas.js` (5.5 MB) has 6,441 patterns, all of JIS level 1 and 2. The first 2,213 (`KanjiCanvas.commonKanji`) are the original KanjiCanvas set; the rest come from KanjiVG via `tools/add_kanji_patterns.js`. The card compares a common kanji with the common ones only, because the rare lookalikes lowered recognition (top 5 from 97% to 94% on distorted test writing). A kanji without a pattern is written but not graded: Done shows it in gray behind the writing, and it is left out of "You wrote". Kana, digits and Latin letters are filled in, never written. The repeat mark (as in 人々) is written.
 - Mandarin: same Card 1; Card 2 is meaning -> recall (no handwriting: KanjiCanvas only has Japanese kanji); no Nadeshiko link (Japanese only). CSS adds Chinese fonts.
 - `POST /api/anki/create-notetype {kind}` -> `createModel` (skips if the name exists) and, for Japanese, `storeMediaFile _kanjicanvas.js`. `GET /api/notetypes` feeds the guide's copy boxes; `GET /api/notetypes/handwriting` downloads the JS for manual setup.
 - Tested with a fake AnkiConnect only (did not create models in the user's real Anki).

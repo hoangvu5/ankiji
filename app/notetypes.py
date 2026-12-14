@@ -141,7 +141,7 @@ JP_CARD2_FRONT = r"""<div class="en hw-prompt">{{Back}}</div>
            .replace(/[（(][^)）]*[)）]/g, "")
            .replace(/\s+/g, "");
   var chars = Array.from(raw);
-  var isKanji = function (c) { return /[㐀-䶿一-鿿]/.test(c); };
+  var isKanji = function (c) { return /[㐀-䶿一-鿿\uf900-\ufaff々〆\u{20000}-\u{3ffff}]/u.test(c); };
 
   var slots = document.getElementById("hw-slots");
   var hint = document.getElementById("hw-hint");
@@ -149,7 +149,7 @@ JP_CARD2_FRONT = r"""<div class="en hw-prompt">{{Back}}</div>
   var checkBtn = document.getElementById("hw-check");
   var ctx = canvas.getContext("2d");
 
-  var items = chars.map(function (c) { return { ch: c, status: "todo", got: "" }; });
+  var items = chars.map(function (c) { return { ch: c, status: "todo", got: "", graded: true }; });
   var current = -1, finished = false, timer = null;
   var strokes = [], stroke = null, size = 240;
 
@@ -165,7 +165,9 @@ JP_CARD2_FRONT = r"""<div class="en hw-prompt">{{Back}}</div>
   }
 
   function updateBtn() {
-    checkBtn.textContent = finished ? "Retry" : (strokes.length || stroke ? "Check" : "Skip");
+    var written = strokes.length || stroke;
+    var ungraded = current >= 0 && !items[current].graded;
+    checkBtn.textContent = finished ? "Retry" : !written ? "Skip" : ungraded ? "Done" : "Check";
   }
 
   function setupCanvas() {
@@ -220,22 +222,27 @@ JP_CARD2_FRONT = r"""<div class="en hw-prompt">{{Back}}</div>
     document.getElementById(id).addEventListener("click", function (e) { e.stopPropagation(); });
   });
 
-  function recognize() {
+  // Common kanji are compared with common ones only: rare lookalikes would cause wrong misses.
+  function recognize(target) {
     var KC = window.KanjiCanvas;
+    var all = KC.refPatterns, common = all.slice(0, KC.commonKanji || all.length);
+    var isCommon = common.some(function (p) { return p[0] === target; });
     var k = 256 / size;
     KC["recordedPattern_hwpad"] = strokes.map(function (st) {
       return st.map(function (p) { return [p[0] * k, p[1] * k]; });
     });
     var normalized = KC.momentNormalize("hwpad");
     var features = KC.extractFeatures(normalized, 20);
-    var coarse = KC.coarseClassification(features);
-    var out = KC.fineClassification(features, coarse) || "";
+    var out = "";
+    KC.refPatterns = isCommon ? common : all;
+    try { out = KC.fineClassification(features, KC.coarseClassification(features)) || ""; }
+    finally { KC.refPatterns = all; }
     return out.trim().split(/\s+/).filter(Boolean);
   }
 
   function nextChar() {
     timer = null;
-    strokes = []; stroke = null; redraw(); hint.textContent = "";
+    strokes = []; stroke = null; redraw(); hint.textContent = ""; hint.style.color = "";
     current = -1;
     for (var i = 0; i < items.length; i++) {
       if (items[i].status === "todo") { current = i; break; }
@@ -255,7 +262,13 @@ JP_CARD2_FRONT = r"""<div class="en hw-prompt">{{Back}}</div>
       timer = setTimeout(nextChar, 1000);
       return;
     }
-    var cands = recognize();
+    if (!it.graded) {   // no pattern for this kanji: show it behind the writing to compare by eye
+      it.status = "free"; hint.style.color = "rgba(128,128,128,.4)"; hint.textContent = it.ch;
+      renderSlots();
+      timer = setTimeout(nextChar, 1800);
+      return;
+    }
+    var cands = recognize(it.ch);
     var rank = cands.indexOf(it.ch);
     it.got = cands[0] || "?";
     if (rank >= 0 && rank <= 4) it.status = "ok";
@@ -267,7 +280,7 @@ JP_CARD2_FRONT = r"""<div class="en hw-prompt">{{Back}}</div>
   function finish() {
     finished = true;
     renderSlots();
-    var quizzed = items.filter(function (x) { return x.status !== "given"; });
+    var quizzed = items.filter(function (x) { return x.status !== "given" && x.status !== "free"; });
     var result = { key: raw,
                    got: quizzed.map(function (x) { return x.ch + ":" + x.got + ":" + x.status; }).join("|") };
     window.__hwResult = result;
@@ -285,7 +298,8 @@ JP_CARD2_FRONT = r"""<div class="en hw-prompt">{{Back}}</div>
   function start() {
     var known = new Set(window.KanjiCanvas.refPatterns.map(function (p) { return p[0]; }));
     items.forEach(function (it) {
-      if (!isKanji(it.ch) || !known.has(it.ch)) it.status = "given";
+      if (!isKanji(it.ch)) it.status = "given";
+      it.graded = known.has(it.ch);
     });
     window.__hwResult = null;
     try { sessionStorage.removeItem("hwResult"); } catch (e) {}
