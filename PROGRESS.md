@@ -101,4 +101,7 @@ A sentence with another reading is kept last and marked "Other reading". Verifie
 real Nadeshiko searches for 30 problem words, and in the browser against the real Anki (preview
 only, nothing applied).
 
+A "Fix subtitle" button writes the card's word into the subtitle with the card's kanji and reading
+(など becomes 等[など]), and can be undone. A later preview keeps fixes already on a card.
+
 Known limits: meaning is not checked, and some words have no sentence on Nadeshiko (多雨, 回心).

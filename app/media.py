@@ -2,6 +2,7 @@
 for a card, preferring the anime ticked in the Nadeshiko tab."""
 import html
 import re
+from itertools import groupby
 
 import requests
 
@@ -58,7 +59,7 @@ def _post(key, body, url=SEARCH_URL, check=None):
     raise MediaError("Nadeshiko kept saying it is busy (150 requests a minute). Try again in a few minutes.")
 
 
-def _candidate(seg, names, mine, how=None):
+def _candidate(seg, names, mine, how=None, term="", readings=()):
     sid = seg["publicId"]
     m = names.get(seg["mediaPublicId"]) or {}
     ja = seg["textJa"]["content"]
@@ -87,7 +88,38 @@ def _candidate(seg, names, mine, how=None):
         "mine": seg["mediaPublicId"] in mine,
         "match": how["match"] if how else "",   # see wordmatch.match
         "shown": how["shown"] if how else "",
+        "fix": _fix(seg["textJa"], ja, term, readings),
+        "fixed": False,     # True = the field gets the line in "fix"
     }
+
+
+def _fix(text_ja, content, term, readings):
+    """The same line with the card's word written and read the way the card has it, or None."""
+    f = wordmatch.fix(content, text_ja.get("tokens"), term, readings)
+    if not f:
+        return None
+    bold = set()
+    for p in _bold_chars(text_ja, content):
+        if not any(a <= p < b for _, _, a, b in f["spans"]):
+            bold.add(p + sum((e - s) - (b - a) for s, e, a, b in f["spans"] if b <= p))
+    for s, e, _, _ in f["spans"]:
+        bold.update(range(s, e))
+    new = f["content"]
+    ja_html = "".join(f"<b>{html.escape(p)}</b>" if on else html.escape(p) for on, p in
+                      ((on, "".join(new[i] for i in group)) for on, group in groupby(range(len(new)), bold.__contains__)))
+    furi = _furigana({"tokens": f["tokens"]}, new, bold)
+    return {"ja_html": ja_html, "ja_furi": furi and furi[0], "ja_ruby": furi and furi[1], "label": f["label"],
+            "text_changed": new != content}
+
+
+def _plain(value):
+    return re.sub(r"\s+", "", html.unescape(re.sub(r"<[^>]+>", "", value or "")))
+
+
+def has_fix(value, c):
+    """True when a field already holds this sentence with the fixed subtitle."""
+    f = c.get("fix")
+    return bool(f) and any(x and _plain(x) in _plain(value) for x in (f["ja_furi"], f["text_changed"] and f["ja_html"]))
 
 
 def _bold_chars(text_ja, content):
@@ -101,7 +133,7 @@ def _bold_chars(text_ja, content):
     return bold if pos == len(content) else set()
 
 
-def _furigana(text_ja, content):
+def _furigana(text_ja, content, bold=None):
     """The Japanese line with readings over the kanji, from Nadeshiko's word analysis.
     Returns (Anki furigana text, <ruby> HTML) or None when there is no analysis."""
     tokens = sorted((t for t in text_ja.get("tokens") or [] if isinstance(t, dict)), key=lambda t: t.get("b", 0))
@@ -127,7 +159,8 @@ def _furigana(text_ja, content):
         pieces.append((content[pos:], None, pos))
     if not any(r for _, r, _ in pieces):
         return None
-    bold = _bold_chars(text_ja, content)
+    if bold is None:
+        bold = _bold_chars(text_ja, content)
     anki, ruby, in_bold = [], [], False
     for text, reading, start in pieces:
         b = any(i in bold for i in range(start, start + len(text)))
@@ -250,7 +283,7 @@ def find(key, term, categories, my_ids, fallback, check=None, readings=(), resum
             how = wordmatch.match(s["textJa"]["content"], s["textJa"].get("tokens"), term, readings)
             if how and s["publicId"] not in seen:
                 seen.add(s["publicId"])
-                out.append((how["rank"], _candidate(s, names, mine, how)))
+                out.append((how["rank"], _candidate(s, names, mine, how, term, readings)))
                 good += how["rank"] < wordmatch.RANK["reading"]
         return good, {**q, "c": cursor} if cursor else None
 
@@ -324,7 +357,7 @@ def segment(key, sid, my_ids=(), check=None, term="", readings=()):
     if not seg.get("publicId") or not (seg.get("urls") or {}).get("videoUrl"):
         return None
     how = wordmatch.match(seg["textJa"]["content"], seg["textJa"].get("tokens"), term, readings)
-    return _candidate(seg, {}, set(my_ids), how)
+    return _candidate(seg, {}, set(my_ids), how, term, readings)
 
 
 MISSING_CHARS = 200
@@ -345,5 +378,6 @@ def is_missing(value, text):
 def field_html(c, furigana=False):
     """The Media field value. Keep in step with mediaHtml in index.html.
     With furigana, the Japanese line uses Anki's format, shown by {{furigana:Media}} on the card."""
-    ja = (furigana and c.get("ja_furi")) or c["ja_html"]
+    line = c["fix"] if c.get("fixed") and c.get("fix") else c
+    ja = (furigana and line.get("ja_furi")) or line["ja_html"]
     return f'[sound:{c["video_file"]}]<br>{ja}<br>{html.escape(c["en"], quote=False).replace('"', "&quot;")}'

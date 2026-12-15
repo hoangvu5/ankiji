@@ -453,6 +453,7 @@ def _do_media(notes, opt, settings, job):
         sid = media.sentence_id(n["fields"][target])
         c = media.segment(key, sid, mine, job.check, headword, readings) if sid else None
         if c:
+            c["fixed"] = media.has_fix(n["fields"][target], c)     # don't undo an earlier fix
             return n, term, [c], True, []
         res = media.find(key, headword, cats, mine, fallback, job.check, readings)
         return n, term, res["candidates"], False, res["next"]
@@ -487,7 +488,8 @@ def _do_media(notes, opt, settings, job):
             rows.append(row)
     order = {n["id"]: i for i, n in enumerate(todo)}
     rows.sort(key=lambda r: order[r["id"]])
-    counts["reading"] = sum(r["media"]["idx"] == 0 and r["media"]["candidates"][0].get("match") == "reading" for r in rows)
+    counts["reading"] = sum(r["media"]["idx"] == 0 and r["media"]["candidates"][0].get("match") == "reading"
+                            and not r["media"]["candidates"][0].get("fixed") for r in rows)
     return rows, {**counts, "not_done": len(todo) - done, "error": stop}
 
 
@@ -521,17 +523,24 @@ def _clean_candidate(c):
     if not video.startswith(media.CDN) or not media.FILE_RE.fullmatch(name):
         raise MassError("Bad sentence.")
     keep = ("id", "ja", "ja_html", "ja_furi", "ja_ruby", "en", "en_machine", "image", "source", "category", "mine",
-            "match", "shown")
+            "match", "shown", "fixed")
     out = {k: c.get(k) for k in keep}
     for k in ("ja_html", "en", "source"):
         out[k] = str(out[k] or "")
+    fix = c.get("fix")
+    if isinstance(fix, dict):
+        out["fix"] = {k: fix.get(k) and str(fix[k]) for k in ("ja_html", "ja_furi", "ja_ruby", "label")}
+        out["fix"].update(ja_html=str(fix.get("ja_html") or ""), text_changed=bool(fix.get("text_changed")))
+    else:
+        out["fix"] = None
+    out["fixed"] = bool(out["fixed"])
     return {**out, "video": video, "video_file": name, "mine": bool(out["mine"])}
 
 
-def pick(note_id, term, candidates, idx, furigana, searched=False, missing="", following=None):
+def pick(note_id, term, candidates, idx, furigana, searched=False, missing="", following=None, fixed=None):
     """Choose another sentence for one row of an Attach media clip preview.
     candidates: the row's own list, or a new search's (with its term, searched=True and following =
-    what the search gave as "next")."""
+    what the search gave as "next"). fixed: turn the subtitle fix of the chosen sentence on or off."""
     cands = [_clean_candidate(c) for c in candidates or []]
     idx = int(idx)
     if not -1 <= idx < len(cands):
@@ -553,6 +562,8 @@ def pick(note_id, term, candidates, idx, furigana, searched=False, missing="", f
         elif md["candidates"] != cands:
             raise MassError("Preview again: this row has changed.")
         md["idx"] = idx
+        if fixed is not None and idx >= 0:
+            md["candidates"][idx]["fixed"] = bool(fixed)
         _media_pick(row, furigana, missing)
         return json.loads(json.dumps(row))
 

@@ -15,7 +15,7 @@ def seg(sid, *tokens, name=()):
         head = s.rstrip("ぁあいうえおかがきぎくけこさしすせそただちっつてとなにのはひふへほまみむめもゃやゅよらりるれろわをん")
         if wordmatch.has_kanji(s):
             tail = s[len(head):]
-            tok["f"] = [{"t": head, "r": r[:len(r) - len(tail)]}] + ([{"t": tail}] if tail else [])
+            tok["f"] = [{"t": head, "r": wordmatch.hira(r[:len(r) - len(tail)])}] + ([{"t": tail}] if tail else [])
         out.append(tok)
         pos += len(s)
     return {"publicId": sid, "mediaPublicId": "m", "textJa": {"content": "".join(t["s"] for t in out), "tokens": out},
@@ -88,6 +88,52 @@ class Match(unittest.TestCase):
     def test_no_word_analysis(self):
         self.assertIsNotNone(wordmatch.match("生たこ", [], "生", ["なま"]))
         self.assertIsNone(wordmatch.match("たこ", [], "生", ["なま"]))
+
+
+class Fix(unittest.TestCase):
+    def fix(self, term, readings, *tokens):
+        s = seg("AbCdEfGhIjKl", *tokens)
+        how = wordmatch.match(s["textJa"]["content"], s["textJa"]["tokens"], term, readings)
+        return media._candidate(s, {}, set(), how, term, readings)
+
+    def furi(self, *a):
+        c = self.fix(*a)
+        return c["fix"] and c["fix"]["ja_furi"]
+
+    def test_kana_becomes_kanji_with_its_reading(self):
+        c = self.fix("等", ["など"], "ペン", ("など", "ナド"), "ない")
+        self.assertEqual(c["fix"]["ja_furi"], "ペン<b> 等[など]</b>ない")
+        self.assertEqual(c["fix"]["ja_html"], "ペン<b>等</b>ない")
+        self.assertEqual(c["fix"]["label"], "等[など]")
+        self.assertEqual(self.furi("麦", ["むぎ"], ("ムギ", "ムギ")), "<b> 麦[むぎ]</b>")
+
+    def test_kana_verb_keeps_its_ending(self):
+        self.assertEqual(self.furi("掘る", ["ほる"], "あなを", ("ほった", "ホッタ", "ほる")), "あなを<b> 掘[ほ]った</b>")
+
+    def test_wrong_reading_is_replaced_everywhere(self):
+        self.assertEqual(self.furi("明日", ["あした"], ("明日", "アス"), "は", ("明日", "アス"), "も"),
+                         "<b> 明日[あした]</b>は<b> 明日[あした]</b>も")
+
+    def test_okurigana_and_phrases(self):
+        self.assertEqual(self.furi("摘み", ["つまみ"], ("摘み", "ツミ"), "です"), "<b> 摘[つま]み</b>です")
+        self.assertEqual(wordmatch.annotate("取り組む", "とりくむ"),
+                         [{"t": "取", "r": "と"}, {"t": "り"}, {"t": "組", "r": "く"}, {"t": "む"}])
+        self.assertIsNone(wordmatch.annotate("取り組む", "がんばる"))
+
+    def test_other_words_are_left_alone(self):
+        self.assertIsNone(self.furi("生", ["なま"], ("高校生", "コウコウセイ")))
+        self.assertIsNone(self.furi("生", ["なま"], ("生", "ナマ")))
+        self.assertIsNone(self.furi("生", [], ("生", "セイ")))
+
+    def test_field_uses_the_fix_only_when_chosen(self):
+        c = self.fix("市場", ["いちば"], ("市場", "シジョウ"), "へ")
+        self.assertIn("市場[しじょう]", media.field_html(c, True))
+        self.assertIn("市場[いちば]", media.field_html({**c, "fixed": True}, True))
+
+    def test_a_fix_already_on_the_card_is_kept(self):
+        c = self.fix("市場", ["いちば"], ("市場", "シジョウ"), "へ")
+        self.assertTrue(media.has_fix("[sound:x.mp4]<br><b> 市場[いちば]</b>へ<br>en", c))
+        self.assertFalse(media.has_fix("[sound:x.mp4]<br><b> 市場[しじょう]</b>へ<br>en", c))
 
 
 class Find(unittest.TestCase):

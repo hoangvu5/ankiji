@@ -120,27 +120,41 @@ def _named(t):
     return f"{s}（{r}）" if r and has_kanji(s) else s
 
 
-def _at(content, tokens, pieces, i, stem, term, readings):
-    """Judge the place in the line where the stem was found."""
+def _stem_readings(term, stem, readings):
+    """The readings without the ending that conjugation changes: ほ for 掘る（ほる）."""
+    ending = hira(term[len(stem):])
+    return [r[:-len(ending)] if ending and r.endswith(ending) else r for r in readings]
+
+
+def _place(tokens, i, stem, term):
+    """The words the stem at i starts and ends in, and whether it is the whole word there."""
     j = i + len(stem)
     first = next((t for t in tokens if t["b"] <= i < t["e"]), None)
     last = next((t for t in tokens if t["b"] < j <= t["e"]), None)
     if not first or not last:
+        return None, None, False
+    if first is last:
+        whole = first["b"] == i and (first.get("s") == term or first.get("d") in (term, stem))
+    else:
+        whole = first["b"] == i and (last["e"] == j or stem != term)
+    return first, last, whole
+
+
+def _at(content, tokens, pieces, i, stem, term, readings):
+    """Judge the place in the line where the stem was found."""
+    j = i + len(stem)
+    first, last, whole = _place(tokens, i, stem, term)
+    if not first:
         return _result("loose")
     if readings:
         cover = [p for p in pieces if p[0] < j and p[1] > i]
         read = "".join(p[2] for p in cover)
         cut_left, cut_right = cover[0][0] < i, cover[-1][1] > j
-        ending = hira(term[len(stem):])
-        wants = [r[:-len(ending)] if ending and r.endswith(ending) else r for r in readings]
+        wants = _stem_readings(term, stem, readings)
         fits = (lambda w: w in read) if cut_left and cut_right else read.endswith if cut_left else \
             read.startswith if cut_right else read.__eq__
         if not any(fits(w) for w in wants):
             return _result("reading", _named(first) if first is last else read)
-    if first is last:
-        whole = first["b"] == i and (first.get("s") == term or first.get("d") in (term, stem))
-    else:
-        whole = first["b"] == i and (last["e"] == j or stem != term)
     if not whole:
         return _result("part", first.get("s") if first is last else "")
     before = next((t for t in tokens if t["e"] == i), None)
@@ -191,3 +205,67 @@ def match(content, tokens, term, readings=()):
     if not found and not has_kanji(term) and old in content:
         found.append(_result("loose"))
     return min(found, key=lambda r: r["rank"]) if found else None
+
+
+def annotate(text, reading):
+    """Split a reading over a word's kanji, as Nadeshiko does: 取り組む, とりくむ -> 取(と) り 組(く) む.
+    None when the reading does not fit the word."""
+    runs = re.findall(rf"[{KANJI}]+|[^{KANJI}]+", text)
+    m = re.fullmatch("".join(f"([{KANA}]+?)" if has_kanji(r) else re.escape(hira(r)) for r in runs), hira(reading))
+    if not m:
+        return None
+    found = iter(m.groups())
+    return [{"t": r, "r": next(found)} if has_kanji(r) else {"t": r} for r in runs]
+
+
+def fix(content, tokens, term, readings):
+    """Rewrite the card's word in a subtitle the way the card has it: など -> 等[など], and
+    市場[しじょう] -> 市場[いちば]. Only whole words change, so 高校生 is left alone.
+    Returns {"content", "tokens", "spans": [(start, end, old start, old end)], "label"} or None."""
+    if not has_kanji(term) or not readings:
+        return None
+    tokens = _clean_tokens(content, tokens)
+    stem = _stem(term)
+    wants = _stem_readings(term, stem, readings)
+    edits = {}      # start -> (end, runs)
+    for t in tokens:
+        s, d = t.get("s") or "", t.get("d")
+        if has_kanji(s):
+            continue
+        for full, want in zip(readings, wants):
+            runs = annotate(stem, want)
+            if runs and full in (hira(s), hira(d)) and hira(s).startswith(want):
+                rest = s[len(want):]
+                edits[t["b"]] = (t["e"], runs + ([{"t": rest}] if rest else []))
+                break
+    pieces, runs = _pieces(content, tokens), annotate(stem, wants[0])
+    i = content.find(stem)
+    while i >= 0 and runs:
+        j = i + len(stem)
+        first, last, whole = _place(tokens, i, stem, term)
+        rest = content[j:last["e"]] if whole else ""
+        if whole and not has_kanji(rest):
+            cover = [p for p in pieces if p[0] < j and p[1] > i]
+            if "".join(p[2] for p in cover) not in wants and cover[-1][1] == j:
+                edits[i] = (last["e"], runs + ([{"t": rest}] if rest else []))
+        i = content.find(stem, j)
+    if not edits:
+        return None
+    out, new_tokens, spans, pos = "", [], [], 0
+
+    def keep(a, b):
+        nonlocal out
+        shift = len(out) - a
+        new_tokens.extend({**t, "b": t["b"] + shift, "e": t["e"] + shift} for t in tokens if a <= t["b"] and t["e"] <= b)
+        out += content[a:b]
+    for b, (e, new) in sorted(edits.items()):
+        keep(pos, b)
+        text = "".join(r["t"] for r in new)
+        spans.append((len(out), len(out) + len(text), b, e))
+        new_tokens.append({"s": text, "b": len(out), "e": len(out) + len(text), "f": new})
+        out += text
+        pos = e
+    keep(pos, len(content))
+    first = edits[min(edits)][1]
+    return {"content": out, "tokens": new_tokens, "spans": spans,
+            "label": "".join(f"{r['t']}[{r['r']}]" if r.get("r") else r["t"] for r in first)}

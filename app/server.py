@@ -450,7 +450,7 @@ def mass_pick(data: dict = Body(...)):
     try:
         return _mass_call(massupdate.pick, data.get("id"), data.get("term"), data.get("candidates"),
                           data.get("idx", 0), bool(s.get("mass_media_furigana")),
-                          bool(data.get("searched")), s.get("mass_media_missing") or "", data.get("next"))
+                          bool(data.get("searched")), s.get("mass_media_missing") or "", data.get("next"), data.get("fixed"))
     except (TypeError, ValueError):
         raise HTTPException(400, "Bad sentence.")
 
