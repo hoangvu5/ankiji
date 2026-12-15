@@ -8,7 +8,7 @@ from typing import List
 from fastapi import Body, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 
-from . import anki, autotag, extract, llm, massupdate, media, nadeshiko, notetypes, ratelimit
+from . import anki, autotag, extract, llm, massupdate, media, nadeshiko, notetypes, ratelimit, wordmatch
 from .prompts import DEFAULT_PROMPTS
 from .paths import STATIC_DIR, data
 
@@ -296,7 +296,8 @@ class _Stopped(Exception):
 @app.post("/api/media/find")
 def media_find(data: dict = Body(...)):
     s = load_settings()
-    term = media.search_term(data.get("text", "")) if data.get("clean", True) else (data.get("text") or "").strip()
+    text = str(data.get("text") or "")
+    term, readings = wordmatch.parse(text) if data.get("clean", True) else wordmatch.parse_typed(text)
     run = str(data.get("run") or "")
 
     def check():
@@ -305,12 +306,13 @@ def media_find(data: dict = Body(...)):
     try:
         check()
         out = media.find(s["nadeshiko_api_key"], term, data.get("categories") or [], nadeshiko.my_ids(),
-                         bool(data.get("fallback")), check)
+                         bool(data.get("fallback")), check, readings, data.get("next"),
+                         [str(i) for i in data.get("seen") or []])
     except media.MediaError as e:
         raise HTTPException(400, str(e))
     except _Stopped:
         raise HTTPException(409, "Stopped.")
-    return {"term": term, **out}
+    return {"term": wordmatch.label(term, readings), **out}
 
 
 @app.post("/api/media/stop")
@@ -448,7 +450,7 @@ def mass_pick(data: dict = Body(...)):
     try:
         return _mass_call(massupdate.pick, data.get("id"), data.get("term"), data.get("candidates"),
                           data.get("idx", 0), bool(s.get("mass_media_furigana")),
-                          bool(data.get("searched")), s.get("mass_media_missing") or "")
+                          bool(data.get("searched")), s.get("mass_media_missing") or "", data.get("next"))
     except (TypeError, ValueError):
         raise HTTPException(400, "Bad sentence.")
 

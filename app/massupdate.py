@@ -14,7 +14,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from . import anki, autotag, llm, media, nadeshiko, ratelimit
+from . import anki, autotag, llm, media, nadeshiko, ratelimit, wordmatch
 from .paths import data
 
 UNDO_PATH = data("massupdate_undo.json")
@@ -448,12 +448,14 @@ def _do_media(notes, opt, settings, job):
     def one(n):
         job.check()
         w = n["fields"].get(word) if word in n["fields"] else next(iter(n["fields"].values()), "")
-        term = media.search_term(w)
+        headword, readings = wordmatch.parse(w)
+        term = wordmatch.label(headword, readings)
         sid = media.sentence_id(n["fields"][target])
-        c = media.segment(key, sid, mine, job.check) if sid else None
+        c = media.segment(key, sid, mine, job.check, headword, readings) if sid else None
         if c:
-            return n, term, [c], True
-        return n, term, media.find(key, term, cats, mine, fallback, job.check)["candidates"] if term else [], False
+            return n, term, [c], True, []
+        res = media.find(key, headword, cats, mine, fallback, job.check, readings)
+        return n, term, res["candidates"], False, res["next"]
 
     rows, stop, done = [], None, 0
     furigana = bool(settings.get("mass_media_furigana"))
@@ -461,7 +463,7 @@ def _do_media(notes, opt, settings, job):
         futures = {pool.submit(one, n): n for n in todo}
         for f in as_completed(futures):
             try:
-                n, term, found, same = f.result()
+                n, term, found, same, following = f.result()
                 error = ""
             except llm.Cancelled:
                 continue
@@ -471,12 +473,13 @@ def _do_media(notes, opt, settings, job):
                     job.cancel()
                 continue
             except Exception as e:
-                n, term, found, same, error = futures[f], "", [], False, f"Something went wrong: {e}"
+                n, term, found, same, following = futures[f], "", [], False, []
+                error = f"Something went wrong: {e}"
             done += 1
             _set_job(done=done)
             row = _row(n, fields={target: [n["fields"][target], n["fields"][target]]},
                        media={"field": target, "term": term, "candidates": found, "idx": 0 if found else -1,
-                              "same": same, "error": error})
+                              "same": same, "error": error, "next": following})
             _media_pick(row, furigana, missing)
             if row["status"] == "change" and not _changed(*row["fields"][target]):
                 counts["same"] += 1
@@ -484,6 +487,7 @@ def _do_media(notes, opt, settings, job):
             rows.append(row)
     order = {n["id"]: i for i, n in enumerate(todo)}
     rows.sort(key=lambda r: order[r["id"]])
+    counts["reading"] = sum(r["media"]["idx"] == 0 and r["media"]["candidates"][0].get("match") == "reading" for r in rows)
     return rows, {**counts, "not_done": len(todo) - done, "error": stop}
 
 
@@ -516,16 +520,18 @@ def _clean_candidate(c):
     video, name = str(c.get("video") or ""), str(c.get("video_file") or "")
     if not video.startswith(media.CDN) or not media.FILE_RE.fullmatch(name):
         raise MassError("Bad sentence.")
-    keep = ("id", "ja", "ja_html", "ja_furi", "ja_ruby", "en", "en_machine", "image", "source", "category", "mine")
+    keep = ("id", "ja", "ja_html", "ja_furi", "ja_ruby", "en", "en_machine", "image", "source", "category", "mine",
+            "match", "shown")
     out = {k: c.get(k) for k in keep}
     for k in ("ja_html", "en", "source"):
         out[k] = str(out[k] or "")
     return {**out, "video": video, "video_file": name, "mine": bool(out["mine"])}
 
 
-def pick(note_id, term, candidates, idx, furigana, searched=False, missing=""):
+def pick(note_id, term, candidates, idx, furigana, searched=False, missing="", following=None):
     """Choose another sentence for one row of an Attach media clip preview.
-    candidates: the row's own list, or a new search's (with its term and searched=True)."""
+    candidates: the row's own list, or a new search's (with its term, searched=True and following =
+    what the search gave as "next")."""
     cands = [_clean_candidate(c) for c in candidates or []]
     idx = int(idx)
     if not -1 <= idx < len(cands):
@@ -542,7 +548,8 @@ def pick(note_id, term, candidates, idx, furigana, searched=False, missing=""):
         if searched:
             # "Other sentences" keeps the note's own sentence first
             same = bool(md.get("same")) and cands[:1] == md["candidates"][:1]
-            md.update(term=str(term or ""), candidates=cands, same=same, searched=True, error="")
+            md.update(term=str(term or ""), candidates=cands, same=same, searched=True, error="",
+                      next=following or [])
         elif md["candidates"] != cands:
             raise MassError("Preview again: this row has changed.")
         md["idx"] = idx
@@ -568,6 +575,8 @@ def _summary(action, total, rows, extra):
         parts.append(f"Skipped {extra['skipped']} that already had tags.")
     if extra.get("no_field"):
         parts.append(f"{extra['no_field']} have no such field.")
+    if extra.get("reading"):
+        parts.append(f'{_plural(extra["reading"], "sentence")} may read the word differently: look for "Other reading".')
     if extra.get("had_media"):
         parts.append(f"{extra['had_media']} already have media (tick Replace to change them).")
     if action in ("tag", "edit") and "sent" in extra:

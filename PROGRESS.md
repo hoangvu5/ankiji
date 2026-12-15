@@ -92,3 +92,13 @@ Mass update is now called Update cards. Its media action has its own kinds of me
 titles" and furigana choices instead of sharing the ones under Options in Create cards (an old
 settings file copies those over once). Verified with a scratch test (settings carry-over, the action
 uses its own values) and in the browser (saves separately, Create cards unchanged).
+
+## 2026-12-15: Reading-aware sentence search
+
+Sentences that read the word the way the card does now come first, with 50 results per request, a
+search by reading, and a "More sentences" button in both tabs (`app/wordmatch.py`, `media.find`).
+A sentence with another reading is kept last and marked "Other reading". Verified with unit tests,
+real Nadeshiko searches for 30 problem words, and in the browser against the real Anki (preview
+only, nothing applied).
+
+Known limits: meaning is not checked, and some words have no sentence on Nadeshiko (多雨, 回心).
