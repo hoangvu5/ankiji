@@ -491,7 +491,8 @@ input.mono{font-family:var(--mono);font-size:13px}
         <label class="check"><input type="checkbox" id="massMediaFurigana"><span>Add furigana to the Japanese line<small>Shown on the card with <code>{{furigana:Media}}</code>, like the ready-made Japanese note type.</small></span></label>
         <label for="massMediaMissing">If no sentence is found, put this in the field</label>
         <input id="massMediaMissing" type="text" maxlength="200" placeholder="Leave the note unchanged">
-        <div class="hint">For example "Media not found". Notes that already say this are searched again next time.</div>
+        <div class="hint">For example "Media not found". You can also put it in yourself when no sentence fits.</div>
+        <label class="check"><input type="checkbox" id="massMediaRetry"><span>Search again for notes that already say this<small>Off: they are skipped, which saves Nadeshiko requests.</small></span></label>
         <div class="hint" id="massMediaHint">Uses your Nadeshiko key and the anime ticked in the <button class="link" data-goto="nadeshikoTab">Nadeshiko</button> tab.</div>
       </section>
     </div>
@@ -1222,7 +1223,7 @@ function applyMedia(c){
   const j = (state.reviewFields || state.fields).indexOf($("#mediaField").value);
   if (j < 0) return;
   const m = chosen(c);
-  c.fields[j] = m ? mediaHtml(m) : notFound(c.media) ? missingHtml() : "";
+  c.fields[j] = m ? mediaHtml(m) : notFound(c.media) || c.media?.none ? missingHtml() : "";
 }
 // Nothing found (not an error, not removed by the user): the optional placeholder goes in.
 const notFound = md => !!md && !md.error && !md.candidates.length;
@@ -1280,21 +1281,27 @@ function clipPicker(md, o){
   if (o.busy) return `<div class="mempty"><span class="spin"></span> Searching Nadeshiko...</div>`;
   const m = md.idx >= 0 ? md.candidates[md.idx] : null, total = md.candidates.length;
   const again = `<div class="again"><input type="text" class="mterm" value="${esc(md.term || "")}" aria-label="Word to search"><button class="small mfind">Search</button></div>`;
-  if (md.error) return `<div class="mempty"><span class="badge err">Problem</span> ${esc(md.error)}${again}</div>`;
+  // o.none = the user's "no sentence found" text: a button puts it in when none of the sentences fit
+  const none = o.none && !md.none && !(!total && o.missing && !md.error)
+    ? `<button class="small mnone" title="Use this when none of the sentences fit">Set "${o.none}"</button>` : "";
+  if (md.error) return `<div class="mempty"><span class="badge err">Problem</span> ${esc(md.error)}${again}${none ? `<div class="btns">${none}</div>` : ""}</div>`;
+  if (!m && md.none) return `<div class="mempty">"${o.none}" goes in the field.${again}
+    ${total ? '<div class="btns"><button class="small mnext">Show sentences again</button></div>' : ""}</div>`;
   const next = md.next?.length ? '<button class="small mnextpage" title="Search Nadeshiko for more sentences">More sentences</button>'
     : md.ended ? '<span class="hint">No more sentences.</span>' : "";
   const placeholder = !total && o.missing ? `<div class="hint">"${o.missing}" goes in the field.</div>` : "";
   if (!m) return `<div class="mempty">${total ? "Media removed." : md.term ? `No sentence found for <b>${esc(md.term)}</b>. Try another word or form:` : "Type a word to search:"}${placeholder}${again}
-    ${total || next ? `<div class="btns">${total ? '<button class="small mnext">Show sentences again</button>' : next}</div>` : ""}</div>`;
+    ${total || next || none ? `<div class="btns">${total ? '<button class="small mnext">Show sentences again</button>' : next}${none}</div>` : ""}</div>`;
   return `<div class="mcell"><video src="${esc(m.video)}" poster="${esc(m.image)}" controls preload="none"></video>
     <div><div class="ja">${(o.furi && lineOf(m).ja_ruby) || lineOf(m).ja_html}</div><div class="en">${esc(m.en)}${m.en_machine ? " (machine translated)" : ""}</div>
       ${usedHow(m)}<div class="src">${m.mine ? "★ Your anime: " : "Other title: "}${esc(m.source)}</div>
       <div class="btns">${o.more && total < 2 ? '<button class="small mmore">Other sentences</button>'
         : `<button class="small mprev" ${total < 2 ? "disabled" : ""}>Previous</button><button class="small mnext" ${total < 2 ? "disabled" : ""}>Next sentence (${md.idx + 1}/${total})</button>${next}`}
-        ${fixButton(m, o.furi)}<button class="small mremove">Remove</button></div>${again}</div></div>`;
+        ${fixButton(m, o.furi)}${none}<button class="small mremove">Remove</button></div>${again}</div></div>`;
 }
 // o.pick(idx) chooses a sentence (-1 = remove), o.search(term) looks up another word, o.more() finds
-// others for a lone sentence, o.next() gets the next ones of the same search, o.fix(on) fixes the subtitle.
+// others for a lone sentence, o.next() gets the next ones of the same search, o.fix(on) fixes the subtitle,
+// o.setNone() puts the "no sentence found" text in.
 function wireClipPicker(el, md, o){
   const on = (s, fn) => { const b = el.querySelector(s); if (b) b.onclick = fn; };
   on(".mnext", () => o.pick((md.idx + 1) % md.candidates.length));
@@ -1302,16 +1309,18 @@ function wireClipPicker(el, md, o){
   on(".mremove", () => o.pick(-1));
   on(".mmore", () => o.more());
   on(".mnextpage", () => o.next());
+  on(".mnone", () => o.setNone());
   on(".mfix", () => o.fix(!md.candidates[md.idx].fixed));
   const inp = el.querySelector(".mterm"), go = () => o.search(inp.value.trim());
   on(".mfind", go);
   if (inp) inp.onkeydown = e => { if (e.key === "Enter") go(); };
 }
 
-const mediaCell = c => clipPicker(c.media, {busy: c.mediaBusy, furi: furiOn(), missing: missingHtml()});
+const mediaCell = c => clipPicker(c.media, {busy: c.mediaBusy, furi: furiOn(), missing: missingHtml(), none: missingHtml()});
 function wireMediaCell(td, c){
   wireClipPicker(td, c.media, {
-    pick: i => { c.media.idx = i; applyMedia(c); updateMediaRow(c); },
+    setNone: () => { Object.assign(c.media, {idx: -1, none: true, error: ""}); applyMedia(c); updateMediaRow(c); },
+    pick: i => { c.media.idx = i; c.media.none = false; applyMedia(c); updateMediaRow(c); },
     search: term => findMedia([c], term, true),
     next: () => moreMedia(c),
     fix: on => { chosen(c).fixed = on; applyMedia(c); updateMediaRow(c); }});
@@ -1321,7 +1330,7 @@ async function moreSentences(md, categories, fallback){
   const r = await post("/api/media/find", {text: md.term, clean: false, categories, fallback,
     next: md.next, seen: md.candidates.map(c => c.id)});
   const idx = r.candidates.length ? md.candidates.length : md.idx;
-  return {...md, candidates: [...md.candidates, ...r.candidates], idx, next: r.next, ended: !r.next.length};
+  return {...md, none: false, candidates: [...md.candidates, ...r.candidates], idx, next: r.next, ended: !r.next.length};
 }
 async function moreMedia(c){
   c.mediaBusy = true; updateMediaRow(c);
@@ -1411,7 +1420,7 @@ $("#mediaKinds").querySelectorAll("input").forEach(i => i.onchange = () => saveN
 $("#mediaFallback").onchange = () => saveNow({media_fallback: $("#mediaFallback").checked});
 $("#mediaMissing").onchange = () => {
   saveNow({media_missing: $("#mediaMissing").value.trim()});
-  const missed = state.cards.filter(c => notFound(c.media));  // cards with nothing found get the new text
+  const missed = state.cards.filter(c => notFound(c.media) || c.media?.none);  // cards without a sentence get the new text
   missed.forEach(applyMedia);
   if (missed.length) renderTable();
 };
@@ -1539,7 +1548,7 @@ function tagValues(){
     replace_regex: $("#replaceRegex").checked, replace_case: $("#replaceCase").checked, media_replace: $("#mediaReplace").checked,
     mass_media_categories: [...$("#massMediaKinds").querySelectorAll("input:checked")].map(i => i.value),
     mass_media_fallback: $("#massMediaFallback").checked, mass_media_furigana: $("#massMediaFurigana").checked,
-    mass_media_missing: $("#massMediaMissing").value.trim()};
+    mass_media_missing: $("#massMediaMissing").value.trim(), mass_media_retry: $("#massMediaRetry").checked};
   if (!isNaN(tagNum("#tagMin"))) out.autotag_min = tagNum("#tagMin");
   if (!isNaN(tagNum("#tagMax"))) out.autotag_max = tagNum("#tagMax");
   if (state.tag.decks) out.autotag_decks = [...state.tag.decks];
@@ -1568,6 +1577,7 @@ function fillTagForm(s){
   $("#massMediaFallback").checked = !!s.mass_media_fallback;
   $("#massMediaFurigana").checked = !!s.mass_media_furigana;
   $("#massMediaMissing").value = s.mass_media_missing || "";
+  $("#massMediaRetry").checked = !!s.mass_media_retry;
   state.tag.decks = new Set(s.autotag_decks || []);
   state.mass.editFields = new Set(s.edit_fields || []);
   state.mass.replaceFields = new Set(s.replace_fields || []);
@@ -1607,6 +1617,7 @@ savedText("#massDescribe");
 ["#tagModes", "#massActions"].forEach(id => $(id).querySelectorAll("input").forEach(i => i.addEventListener("change", () => { renderMassAction(); remember(); })));
 ["#replaceRegex", "#replaceCase", "#mediaReplace", "#massMediaFallback", "#massMediaFurigana"].forEach(id => $(id).addEventListener("change", remember));
 $("#massMediaMissing").addEventListener("input", remember);
+$("#massMediaRetry").addEventListener("change", remember);
 $("#massMediaKinds").querySelectorAll("input").forEach(i => i.addEventListener("change", remember));
 
 function renderTagDecks(){
@@ -1884,7 +1895,7 @@ function massRowHtml(r, i){
   }
   if (picking) after = `<div class="fname">${esc(md.field)}</div>` +
     clipPicker(md, {busy: r.busy, furi: $("#massMediaFurigana").checked, more: md.same && !md.searched,
-      missing: r.status === "change" && md.idx < 0 ? r.fields[md.field][1] : ""});
+      missing: r.status === "change" && md.idx < 0 ? r.fields[md.field][1] : "", none: esc($("#massMediaMissing").value.trim())});
   else if (r.status === "failed") after = `<span class="badge err">Not changed</span> <span class="hint">${esc(r.reason)}</span>`;
   // the picker already names the source, so only the "same sentence" note adds anything
   if (r.note && (!picking || (md.same && md.idx === 0))) after += `<div class="hint">${esc(r.note)}</div>`;
@@ -1901,7 +1912,9 @@ function wireMassRow(tr, r){
     search: term => massSearch(r, term, false),
     more: () => massSearch(r, r.media.term, true),
     next: () => massNext(r),
-    fix: on => massPick(r, r.media.term, r.media.candidates, r.media.idx, false, undefined, on)});
+    fix: on => massPick(r, r.media.term, r.media.candidates, r.media.idx, {fixed: on}),
+    // after a failed search the page has no sentences, so it sends its own (empty) list as a new one
+    setNone: async () => { await saveNow(); massPick(r, r.media.term, r.media.candidates, -1, {none: true, searched: !!r.media.error}); }});
 }
 // keep = the note's own sentence stays first and the new ones follow it
 async function massSearch(r, term, keep){
@@ -1911,7 +1924,7 @@ async function massSearch(r, term, keep){
     const f = await post("/api/media/find", {text: term, clean: false, categories: kinds, fallback: $("#massMediaFallback").checked});
     const own = r.media.candidates[0];
     const cands = keep ? [own, ...f.candidates.filter(c => c.id !== own.id)] : f.candidates;
-    await massPick(r, f.term, cands, keep ? Math.min(1, cands.length - 1) : cands.length ? 0 : -1, true, f.next);
+    await massPick(r, f.term, cands, keep ? Math.min(1, cands.length - 1) : cands.length ? 0 : -1, {searched: true, next: f.next});
   } catch (e) { r.busy = false; r.media = {...r.media, term, candidates: [], idx: -1, error: e.message}; updateMassRow(r); }
 }
 async function massNext(r){
@@ -1919,12 +1932,13 @@ async function massNext(r){
   try {
     const kinds = [...$("#massMediaKinds").querySelectorAll("input:checked")].map(i => i.value);
     const md = await moreSentences(r.media, kinds, $("#massMediaFallback").checked);
-    await massPick(r, md.term, md.candidates, md.idx, true, md.next);
+    await massPick(r, md.term, md.candidates, md.idx, {searched: true, next: md.next});
   } catch (e) { r.busy = false; notice("#massApplyStatus", "bad", esc(e.message)); updateMassRow(r); }
 }
-async function massPick(r, term, candidates, idx, searched, next, fixed){
+// extra: {searched, next} for a new list, {fixed} for Fix subtitle, {none} for the "no sentence found" text
+async function massPick(r, term, candidates, idx, extra){
   try {
-    const row = await post("/api/mass/pick", {id: r.id, term, candidates, idx, searched: !!searched, next, fixed});
+    const row = await post("/api/mass/pick", {id: r.id, term, candidates, idx, ...extra});
     const rows = state.mass.view.rows, k = rows.indexOf(r);
     if (k >= 0) rows[k] = row;
     if (row.status === "change" && r.status !== "change") state.mass.include.set(row.id, true);

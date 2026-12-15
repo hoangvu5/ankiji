@@ -104,4 +104,7 @@ only, nothing applied).
 A "Fix subtitle" button writes the card's word into the subtitle with the card's kanji and reading
 (など becomes 等[など]), and can be undone. A later preview keeps fixes already on a card.
 
+When no sentence fits, a button puts the "no sentence found" text in the field. Update cards now
+skips notes that already hold that text, unless "Search again for notes that already say this" is on.
+
 Known limits: meaning is not checked, and some words have no sentence on Nadeshiko (多雨, 回心).

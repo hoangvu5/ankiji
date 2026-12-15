@@ -61,6 +61,7 @@ DEFAULTS = {
     "mass_media_fallback": True,
     "mass_media_furigana": False,
     "mass_media_missing": "",
+    "mass_media_retry": False,   # search again for notes that already hold mass_media_missing
 }
 
 RESET_GROUPS = {
@@ -74,7 +75,8 @@ RESET_GROUPS = {
     "mass": ["autotag_tags", "autotag_min", "autotag_max", "autotag_decks", "autotag_mode", "autotag_prompt",
              "mass_action", "mass_describe", "mass_search", "mass_limit", "mass_order", "edit_fields", "edit_prompt", "replace_find",
              "replace_with", "replace_fields", "replace_regex", "replace_case", "media_replace",
-             "mass_media_categories", "mass_media_fallback", "mass_media_furigana", "mass_media_missing"],
+             "mass_media_categories", "mass_media_fallback", "mass_media_furigana", "mass_media_missing",
+             "mass_media_retry"],
 }
 
 _lock = threading.Lock()
@@ -450,7 +452,8 @@ def mass_pick(data: dict = Body(...)):
     try:
         return _mass_call(massupdate.pick, data.get("id"), data.get("term"), data.get("candidates"),
                           data.get("idx", 0), bool(s.get("mass_media_furigana")),
-                          bool(data.get("searched")), s.get("mass_media_missing") or "", data.get("next"), data.get("fixed"))
+                          bool(data.get("searched")), s.get("mass_media_missing") or "", data.get("next"), data.get("fixed"),
+                          bool(data.get("none")))
     except (TypeError, ValueError):
         raise HTTPException(400, "Bad sentence.")
 

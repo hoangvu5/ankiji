@@ -433,13 +433,20 @@ def _do_media(notes, opt, settings, job):
     cats = settings.get("mass_media_categories") or ["ANIME"]
     fallback = bool(settings.get("mass_media_fallback", True))
     missing = str(settings.get("mass_media_missing") or "")
+    retry = bool(settings.get("mass_media_retry"))
     mine = nadeshiko.my_ids()
-    counts = {"no_field": 0, "had_media": 0, "same": 0}
+    counts = {"no_field": 0, "had_media": 0, "marked": 0, "same": 0}
     todo = []
     for n in notes:
         if target not in n["fields"]:
             counts["no_field"] += 1
-        elif n["fields"][target].strip() and not replace and not media.is_missing(n["fields"][target], missing):
+        elif media.is_missing(n["fields"][target], missing):
+            # searched before without luck, so it costs requests only when asked
+            if retry:
+                todo.append(n)
+            else:
+                counts["marked"] += 1
+        elif n["fields"][target].strip() and not replace:
             counts["had_media"] += 1
         else:
             todo.append(n)
@@ -500,9 +507,10 @@ def _media_pick(row, furigana, missing=""):
     target = md["field"]
     old = row["fields"][target][0]
     c = md["candidates"][md["idx"]] if md["idx"] >= 0 else None
-    if not c and missing.strip() and not md.get("error") and not md["candidates"]:
+    if not c and missing.strip() and (md.get("none") or not md.get("error") and not md["candidates"]):
         row.update(status="change", reason="", fields={target: [old, media.missing_html(missing)]}, files={},
-                   note="No sentence found, so your placeholder goes in.")
+                   note="None of the sentences fit, so your placeholder goes in." if md.get("none")
+                   else "No sentence found, so your placeholder goes in.")
         return
     if not c:
         reason = md.get("error") or ("Media removed." if md["candidates"] else None) or (f'No sentence found for "{md["term"]}".' if md["term"] else "The word field is empty.")
@@ -537,14 +545,18 @@ def _clean_candidate(c):
     return {**out, "video": video, "video_file": name, "mine": bool(out["mine"])}
 
 
-def pick(note_id, term, candidates, idx, furigana, searched=False, missing="", following=None, fixed=None):
+def pick(note_id, term, candidates, idx, furigana, searched=False, missing="", following=None, fixed=None,
+         none=False):
     """Choose another sentence for one row of an Attach media clip preview.
     candidates: the row's own list, or a new search's (with its term, searched=True and following =
-    what the search gave as "next"). fixed: turn the subtitle fix of the chosen sentence on or off."""
+    what the search gave as "next"). fixed: turn the subtitle fix of the chosen sentence on or off.
+    none: no sentence fits, so the field gets the missing text."""
     cands = [_clean_candidate(c) for c in candidates or []]
     idx = int(idx)
-    if not -1 <= idx < len(cands):
+    if not -1 <= idx < len(cands) or (none and idx != -1):
         raise MassError("Bad sentence.")
+    if none and not missing.strip():
+        raise MassError('Type a text under "If no sentence is found" first.')
     with _lock:
         if JOB["running"] or JOB["action"] != "media":
             raise MassError("Preview the media clips first.")
@@ -561,7 +573,7 @@ def pick(note_id, term, candidates, idx, furigana, searched=False, missing="", f
                       next=following or [])
         elif md["candidates"] != cands:
             raise MassError("Preview again: this row has changed.")
-        md["idx"] = idx
+        md["idx"], md["none"] = idx, bool(none)
         if fixed is not None and idx >= 0:
             md["candidates"][idx]["fixed"] = bool(fixed)
         _media_pick(row, furigana, missing)
@@ -590,6 +602,8 @@ def _summary(action, total, rows, extra):
         parts.append(f'{_plural(extra["reading"], "sentence")} may read the word differently: look for "Other reading".')
     if extra.get("had_media"):
         parts.append(f"{extra['had_media']} already have media (tick Replace to change them).")
+    if extra.get("marked"):
+        parts.append(f"{extra['marked']} had no sentence last time (tick Search again to try them).")
     if action in ("tag", "edit") and "sent" in extra:
         parts.append(f"{extra['sent']} sent to the AI" + (f", {extra['cached']} from earlier runs." if extra.get("cached") else "."))
     parts.append(f"{change} to change, {extra.get('same', 0)} already fine.")

@@ -40,7 +40,7 @@ Your own `settings.json` (API keys, MyAnimeList link) and `nadeshiko_cache.json`
 
 ## Testing
 
-The example sentence search has unit tests: `.venv\Scripts\python -m unittest discover tests`. The rest has none yet. Before opening a PR, check the parts you touched by hand:
+The example sentences have unit tests: `.venv\Scripts\python -m unittest discover tests`. The rest has none yet. Before opening a PR, check the parts you touched by hand:
 
 - the page loads without console errors, in light and dark theme
 - generating cards works with at least one AI
