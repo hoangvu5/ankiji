@@ -489,20 +489,25 @@ def _do_media(notes, opt, settings, job):
                        media={"field": target, "term": term, "candidates": found, "idx": 0 if found else -1,
                               "same": same, "error": error, "next": following})
             _media_pick(row, furigana, missing)
-            if row["status"] == "change" and not _changed(*row["fields"][target]):
-                counts["same"] += 1
-                continue
+            counts["same"] += row["status"] == "same"
             rows.append(row)
     order = {n["id"]: i for i, n in enumerate(todo)}
     rows.sort(key=lambda r: order[r["id"]])
-    counts["reading"] = sum(r["media"]["idx"] == 0 and r["media"]["candidates"][0].get("match") == "reading"
+    counts["reading"] = sum(r["status"] == "change" and r["media"]["idx"] == 0 and r["media"]["candidates"][0].get("match") == "reading"
                             and not r["media"]["candidates"][0].get("fixed") for r in rows)
     return rows, {**counts, "not_done": len(todo) - done, "error": stop}
 
 
 def _media_pick(row, furigana, missing=""):
     """Set a media row's new field value from its chosen sentence (row["media"]["idx"], -1 = none).
-    missing: text for the field when nothing was found ("" = leave the field as it is)."""
+    missing: text for the field when nothing was found ("" = leave the field as it is).
+    A value the field already has makes the row "same": nothing to apply, but another sentence can be picked."""
+    _media_value(row, furigana, missing)
+    if row["status"] == "change" and not _changed(*row["fields"][row["media"]["field"]]):
+        row.update(status="same", files={}, note="The card already has this.")
+
+
+def _media_value(row, furigana, missing):
     md = row["media"]
     target = md["field"]
     old = row["fields"][target][0]

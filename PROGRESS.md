@@ -107,4 +107,7 @@ A "Fix subtitle" button writes the card's word into the subtitle with the card's
 When no sentence fits, a button puts the "no sentence found" text in the field. Update cards now
 skips notes that already hold that text, unless "Search again for notes that already say this" is on.
 
+With Replace on, notes whose sentence comes back unchanged now stay in the preview, so another
+sentence can be picked for them. They used to be dropped as "already fine".
+
 Known limits: meaning is not checked, and some words have no sentence on Nadeshiko (多雨, 回心).

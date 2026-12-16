@@ -479,7 +479,7 @@ input.mono{font-family:var(--mono);font-size:13px}
           <div><label for="massMediaField">Put the clip in</label><select id="massMediaField"></select></div>
           <div><label for="massWordField">Word to search from</label><select id="massWordField"></select></div>
         </div>
-        <label class="check"><input type="checkbox" id="mediaReplace"><span>Replace media that is already there<small>If it came from Nadeshiko, the same sentence comes back as a video clip. Otherwise a new sentence is searched.</small></span></label>
+        <label class="check"><input type="checkbox" id="mediaReplace"><span>Replace media that is already there<small>If it came from Nadeshiko, the same sentence comes back as a video clip, and you can pick another one in the preview. Otherwise a new sentence is searched.</small></span></label>
         <label>Kinds of media to search</label>
         <div class="kinds" id="massMediaKinds">
           <label><input type="checkbox" value="ANIME"> Anime</label>
@@ -521,6 +521,7 @@ input.mono{font-family:var(--mono);font-size:13px}
     <button id="massApply" class="primary">Apply</button>
   </div>
   <div class="hint">Close Anki's Browse window before applying: a note open there can keep its old text.</div>
+  <label class="check" id="massSameBox" hidden><input type="checkbox" id="massShowSame"><span id="massSameText"></span></label>
   <div class="tablewrap"><table id="massTable"></table></div>
   <div id="massApplyStatus"></div>
 </section>
@@ -1858,6 +1859,8 @@ function renderMassState(v){
   if (v.result) notice("#massStatus", v.result.kind, esc([v.result.message, v.summary].filter(Boolean).join(" ")));
   const rows = v.rows || [];
   if (fresh) state.mass.include = new Map(rows.filter(r => r.status === "change").map(r => [r.id, true]));
+  // a big Replace run can have a thousand of these, each with its own picture
+  if (fresh) $("#massShowSame").checked = rows.filter(r => r.status === "same").length <= 50;
   $("#massReview").hidden = !rows.length;
   renderMassTable();
 }
@@ -1895,10 +1898,10 @@ function massRowHtml(r, i){
   }
   if (picking) after = `<div class="fname">${esc(md.field)}</div>` +
     clipPicker(md, {busy: r.busy, furi: $("#massMediaFurigana").checked, more: md.same && !md.searched,
-      missing: r.status === "change" && md.idx < 0 ? r.fields[md.field][1] : "", none: esc($("#massMediaMissing").value.trim())});
+      missing: r.status !== "failed" && md.idx < 0 ? r.fields[md.field][1] : "", none: esc($("#massMediaMissing").value.trim())});
   else if (r.status === "failed") after = `<span class="badge err">Not changed</span> <span class="hint">${esc(r.reason)}</span>`;
   // the picker already names the source, so only the "same sentence" note adds anything
-  if (r.note && (!picking || (md.same && md.idx === 0))) after += `<div class="hint">${esc(r.note)}</div>`;
+  if (r.note && (!picking || r.status === "same" || (md.same && md.idx === 0))) after += `<div class="hint">${esc(r.note)}</div>`;
   if (r.status === "applied") after += '<div class="hint">✓ Applied</div>';
   return `<tr data-id="${r.id}" class="${on ? "" : "off"}">
     <td><input type="checkbox" class="inc" ${on ? "checked" : ""} ${r.status === "change" ? "" : "disabled"} aria-label="Apply to note ${i+1}"></td>
@@ -1948,15 +1951,19 @@ async function massPick(r, term, candidates, idx, extra){
 function updateMassRow(r){
   const rows = state.mass.view?.rows || [], i = rows.indexOf(r), tr = $(`#massTable tr[data-id="${r.id}"]`);
   if (i < 0 || !tr) return renderMassTable();
-  tr.outerHTML = massRowHtml(r, i);
+  tr.outerHTML = massRowHtml(r, tr.rowIndex - 1);
   wireMassRow($(`#massTable tr[data-id="${r.id}"]`), r);
   renderMassCount();
 }
 function renderMassTable(){
   const rows = state.mass.view?.rows || [];
   const head = `<tr><th><input type="checkbox" id="massCheckAll" title="Select all / none"></th><th>#</th><th>Card</th><th>Now</th><th>After</th></tr>`;
-  $("#massTable").innerHTML = head + rows.map(massRowHtml).join("");
-  $("#massTable").querySelectorAll("tr[data-id]").forEach((tr, i) => wireMassRow(tr, rows[i]));
+  const same = rows.filter(r => r.status === "same").length, showSame = $("#massShowSame").checked;
+  $("#massSameBox").hidden = !same;
+  $("#massSameText").textContent = `Show ${plural(same, "note")} already fine, to pick another sentence`;
+  const shown = rows.filter(r => showSame || r.status !== "same");
+  $("#massTable").innerHTML = head + shown.map(massRowHtml).join("");
+  $("#massTable").querySelectorAll("tr[data-id]").forEach((tr, i) => wireMassRow(tr, shown[i]));
   $("#massCheckAll").onchange = e => massSetAll(e.target.checked);
   renderMassCount();
 }
@@ -1974,6 +1981,7 @@ function renderMassCount(){
   const ca = $("#massCheckAll");
   if (ca) { ca.checked = all; ca.indeterminate = n > 0 && !all; ca.disabled = !pend.length; }
 }
+$("#massShowSame").onchange = renderMassTable;
 function massSetAll(on){ massPending().forEach(r => state.mass.include.set(r.id, on)); renderMassTable(); }
 $("#massSelectAll").onclick = () => massSetAll(massPending().some(r => !state.mass.include.get(r.id)));
 $("#massApply").onclick = async () => {
