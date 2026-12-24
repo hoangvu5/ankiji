@@ -39,20 +39,22 @@ Your own `settings.json` (API keys, MyAnimeList link) and `nadeshiko_cache.json`
 
 ## Testing
 
-There's no automated test suite yet. Before opening a PR, check the parts you touched by hand:
+`python -m unittest discover tests` runs the tests. They cover the packages the app depends on, not the features, and GitHub runs them on every PR. Before opening a PR, also check the parts you touched by hand:
 
 - the page loads without console errors, in light and dark theme
 - generating cards works with at least one AI
 - duplicates are marked, and adding to Anki works
 - if you touched the build: `build.bat` succeeds and `Ankiji.exe` starts, shows the page and quits when its window closes
 
-Tests are a welcome contribution.
+More tests are a welcome contribution.
 
 ## Building and releases
 
 `build.bat` makes the .exe and the zip locally. On every push to `main`, GitHub Actions runs the same script and replaces the **latest** release with the new `Ankiji.zip`.
 
-Dependabot opens update PRs for the Python packages (weekly, `requirements.txt` and `requirements-build.txt`) and for the GitHub Actions (monthly). Minor and patch updates are merged automatically, which also rebuilds the release. Major updates wait for a person: check out the branch, run `build.bat` and try the app before merging.
+Dependabot opens update PRs for the Python packages (weekly, `requirements.txt` and `requirements-build.txt`) and for the GitHub Actions (monthly). Each one is built and tested, then merged automatically, which also rebuilds the release. If a check fails, the PR stays open for a person. PyMuPDF 2.x is skipped on purpose (see `.github/dependabot.yml`).
+
+Updates of the GitHub Actions change workflow files, which GitHub's built-in token may not merge. For those, the repo owner creates a fine-grained personal access token for this repo only, with read and write access to Contents, Pull requests and Workflows, and saves it under Settings > Secrets and variables > **Dependabot** as `AUTOMERGE_TOKEN`. Without it (or once it expires) those PRs fail at the merge step and wait for a person.
 
 ## Pull requests
 

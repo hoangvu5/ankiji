@@ -1,6 +1,7 @@
 # Dependabot opens PRs when a pinned dependency has a new version.
 # Minor and patch bumps are grouped into one PR per ecosystem to keep the PR list short;
-# major versions still get their own PR, since those are the ones that can break things.
+# major versions still get their own PR, so one that fails its tests doesn't hold back the rest.
+# dependabot-automerge.yml tests and merges all of them.
 version: 2
 updates:
   - package-ecosystem: "pip"            # requirements.txt and requirements-build.txt
@@ -14,8 +15,13 @@ updates:
     groups:
       python-minor-and-patch:
         update-types: ["minor", "patch"]
+    ignore:
+      # 2.x installs numpy, onnxruntime and layout models the app never uses.
+      # Security updates are not affected by this.
+      - dependency-name: "pymupdf"
+        update-types: ["version-update:semver-major"]
 
-  - package-ecosystem: "github-actions" # .github/workflows/release.yml
+  - package-ecosystem: "github-actions" # .github/workflows
     directory: "/"
     schedule:
       interval: "monthly"

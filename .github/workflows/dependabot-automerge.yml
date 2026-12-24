@@ -1,35 +1,72 @@
-# Merges Dependabot's minor and patch updates without waiting for a person; major versions
-# (which can break things) are left for a human to try and merge.
-# A merge made with GITHUB_TOKEN does not trigger other workflows, so the release build is
-# started explicitly afterwards; without that, the zip would keep the old packages.
-name: Dependabot auto-merge
+# Tests and builds every pull request. Dependabot's own PRs, major versions included, are then merged
+# without waiting for a person; if anything fails, the PR stays open.
+#
+# GitHub never lets the built-in GITHUB_TOKEN merge a change to .github/workflows, so updates of the
+# Actions themselves need the Dependabot secret AUTOMERGE_TOKEN (see CONTRIBUTING.md).
+name: Check and auto-merge
 
 on: pull_request
 
 permissions:
-  contents: write       # merge the PR
-  pull-requests: write  # merge the PR
-  actions: write        # start the release workflow
+  contents: read
 
 jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false   # this job runs new package code, so it gets no token
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Build exe and zip
+        shell: cmd
+        run: build.bat
+
+      - name: Test from source
+        shell: pwsh
+        run: .venv\Scripts\python.exe -m unittest discover tests
+
+      - name: Test the built app
+        shell: pwsh
+        env:
+          ANKIJI_PORT: "8771"
+          ANKIJI_TEST_URL: http://127.0.0.1:8771
+        run: |
+          Start-Process dist\Ankiji\Ankiji.exe
+          foreach ($i in 1..60) {
+            try { Invoke-WebRequest $env:ANKIJI_TEST_URL -TimeoutSec 2 | Out-Null; break } catch { Start-Sleep 1 }
+          }
+          .venv\Scripts\python.exe -m unittest tests.test_packages.Uploads
+          $code = $LASTEXITCODE
+          Get-Content dist\Ankiji\app-log.txt -ErrorAction SilentlyContinue
+          exit $code
+
   automerge:
+    needs: check
     # only Dependabot's own PRs, and only in this repo (not in forks)
     if: github.event.pull_request.user.login == 'dependabot[bot]' && github.repository == 'hoangvu5/ankiji'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write       # merge the PR
+      pull-requests: write  # merge the PR
+      actions: write        # start the release workflow
     steps:
-      - name: Read what kind of update this is
-        id: meta
-        uses: dependabot/fetch-metadata@v2
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Merge minor and patch updates, then rebuild the release
-        # for a grouped PR this is the biggest update in the group
-        if: contains(fromJSON('["version-update:semver-minor", "version-update:semver-patch"]'), steps.meta.outputs.update-type)
+      - name: Merge, then rebuild the release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          AUTOMERGE_TOKEN: ${{ secrets.AUTOMERGE_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_URL: ${{ github.event.pull_request.html_url }}
+          TESTED_COMMIT: ${{ github.event.pull_request.head.sha }}
         run: |
           # the repo's "delete head branches" setting doesn't apply to merges made by GITHUB_TOKEN
-          gh pr merge --merge --delete-branch "$PR_URL"
-          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref main
+          GH_TOKEN="${AUTOMERGE_TOKEN:-$GITHUB_TOKEN}" gh pr merge --merge --delete-branch --match-head-commit "$TESTED_COMMIT" "$PR_URL"
+          # a merge made with GITHUB_TOKEN doesn't trigger the release workflow, one made with AUTOMERGE_TOKEN does
+          if [ -z "$AUTOMERGE_TOKEN" ]; then
+            GH_TOKEN="$GITHUB_TOKEN" gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref main
+          fi

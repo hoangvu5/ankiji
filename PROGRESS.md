@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-24: Dependabot merges major updates too
+
+Every PR is now built and tested (from source and against the built .exe), and Dependabot's PRs merge
+when that passes, majors included. PyMuPDF 2.x is skipped because of its size. Updates of the GitHub
+Actions themselves need the `AUTOMERGE_TOKEN` secret (CONTRIBUTING.md). Not verified yet: a real
+Dependabot PR going through the new workflow.
+
 ## 2026-12-13: Many more kanji on the handwriting card
 
 The handwriting file knew 2,213 kanji; it now has 6,441 from KanjiVG, still offline, including all of
