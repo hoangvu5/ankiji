@@ -8,7 +8,7 @@ from typing import List
 from fastapi import Body, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 
-from . import anki, autotag, extract, llm, massupdate, media, nadeshiko, notetypes, ratelimit, wordmatch
+from . import anki, autotag, extract, llm, massupdate, media, nadeshiko, notetypes, ratelimit, similar, wordmatch
 from .prompts import DEFAULT_PROMPTS
 from .paths import STATIC_DIR, data
 
@@ -232,6 +232,8 @@ def do_generate(data: dict = Body(...)):
         raise HTTPException(400, str(e))
     finally:
         JOBS.pop(job_id, None)
+    for c in cards:
+        c["fields"][0] = similar.clean_front(c["fields"][0])
     if skip:
         j = fields.index(skip)
         for c in cards:

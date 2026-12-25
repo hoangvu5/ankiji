@@ -31,6 +31,7 @@
   }
 
   function find(word, reading) {
+    if (word.length === 1 && KANA.test(word)) return null;   // the particle し is not the listed noun し
     var key = "\n" + word + "\t" + hira(reading) + "\t";
     var at = DATA.indexOf(key);
     if (at >= 0) return numbers(at + key.length).split(",").map(Number);

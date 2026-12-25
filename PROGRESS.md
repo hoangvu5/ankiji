@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-25: Spot cards the deck already has in another spelling
+
+The duplicate check now also catches the same word in another format, and marks look-alikes such as
+点く / つく or お皿 / 皿 as "Similar", unticked but up to the user. Tildes are removed from generated
+Japanese fronts. Single-kana words no longer get pitch marks. Verified with unit tests and in a
+browser against a real deck of 2,953 notes.
+
 ## 2026-12-25: Pitch accent marks on Japanese cards
 
 The answer side draws the pitch accent over the reading, looked up in Kanjium's list (124,134 entries)

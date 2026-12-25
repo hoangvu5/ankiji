@@ -4,6 +4,7 @@ import re
 import requests
 
 from .media import files_to_store, rename, store
+from .similar import Index, plain
 
 ANKI_URL = "http://127.0.0.1:8765"
 REVERSED = "Basic (and reversed card)"
@@ -73,8 +74,20 @@ def _norm(s):
     return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", s or "")).strip().lower()
 
 
+def _fronts(deck, model, field, scope):
+    """The first field of every note the new cards are compared with."""
+    def quoted(s):
+        return re.sub(r'([\\"*_])', r"\\\1", s)
+    query = f'"note:{quoted(model)}"'
+    if scope == "deck":
+        query = f'deck:"{quoted(deck)}" ' + query
+    ids = invoke("findNotes", query=query)
+    return [n["fields"][field]["value"] for i in range(0, len(ids), 1000)
+            for n in invoke("notesInfo", notes=ids[i:i + 1000]) if field in n.get("fields", {})]
+
+
 def check(cards, deck, model, direction, scope):
-    """Label each card: new / duplicate / error."""
+    """Label each card: new / duplicate / similar (another spelling, in "match") / error."""
     models = invoke("modelNames")
     model, rows = resolve(cards, model, direction, models)
     if model not in models:
@@ -104,6 +117,19 @@ def check(cards, deck, model, direction, scope):
         if out[i]["state"] == "new" and k in seen:
             out[i] = {"state": "batch_duplicate"}
         seen.add(k)
+    if any(o["state"] == "new" for o in out):
+        known, batch = Index(_fronts(deck, model, names[0], scope) if deck in decks else ()), Index()
+        for o, r in zip(out, rows):
+            front = r[0] if r else ""
+            if o["state"] == "new":
+                in_deck, in_batch = known.find(front), batch.find(front)
+                if in_deck:
+                    o.update(state=in_deck[0], match=plain(in_deck[1]))
+                elif in_batch and in_batch[0] == "duplicate":
+                    o["state"] = "batch_duplicate"
+                elif in_batch:
+                    o.update(state="similar", match=plain(in_batch[1]))
+            batch.add(front)
     return {"model": model, "fields": names, "results": out}
 
 

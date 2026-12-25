@@ -54,7 +54,7 @@ class Lookup(unittest.TestCase):
         self.check({"カメラ": "<カ>!メラ1", "きれい": "<き>!れい1"})
 
     def test_never_guesses(self):
-        self.check({"角（ほげ）": "ほげno accent data", "はし": "はしno accent data"})
+        self.check({"角（ほげ）": "ほげno accent data", "はし": "はしno accent data", "し（し）": "しno accent data"})
         self.assertEqual(render("角", "长（cháng）", "", "<b>x</b>"), ["", "", "", ""])
 
 
