@@ -615,6 +615,17 @@ input.mono{font-family:var(--mono);font-size:13px}
       <li>On the <b>Create cards</b> tab, in <b>3 Destination</b>, choose it as the <b>Note type</b> (<b>Japanese Card Format</b> or <b>Mandarin Card Format</b>). Also pick the matching prompt in <b>2 Prompt</b>.</li>
     </ol>
 
+    <h3>Pitch accent (Japanese)</h3>
+    <p>The answer side can show how the voice rises and falls on the word: high where the line is, and dropping where the line turns down. The small number is the beat after which the voice drops (0 means it never drops). It comes from a dictionary list of 124,000 words, matched by the word and its reading, and is never guessed: a word that isn't in the list says "no accent data".</p>
+    <p>The ready-made Japanese note type already has it. To add it to a note type you already use, choose it here. It works on all its cards, old and new, and your notes don't change.</p>
+    <div class="row" style="margin:8px 0;flex-wrap:wrap">
+      <select id="pitchModel" aria-label="Note type" style="flex:0 1 260px" disabled><option>Open Anki first</option></select>
+      <button id="pitchAdd" class="primary" style="flex:0 0 auto">Add accent marks</button>
+      <button id="pitchRemove" style="flex:0 0 auto">Remove</button>
+    </div>
+    <div id="pitchStatus"></div>
+    <p>The first field must hold the word with its reading, for example <b>角（かど）</b>. Close Anki's card template window before you click, and sync afterwards to see the marks on your phone.</p>
+
     <h3>By hand (if you prefer, or to see what it does)</h3>
     <ol>
       <li>In Anki click <b>Tools</b>, then <b>Manage Note Types</b>, then <b>Add</b>.</li>
@@ -622,7 +633,7 @@ input.mono{font-family:var(--mono);font-size:13px}
       <li>With it selected, click <b>Fields...</b>, then <b>Add</b>, type <b>Media</b>, click OK and close. You now have Front, Back and Media.</li>
       <li>Click <b>Cards...</b>. At the top, <b>Card 1</b> is selected. Choose <b>Front Template</b>, delete what's there and paste the Card 1 front below. Do the same for <b>Back Template</b> and <b>Styling</b>.</li>
       <li>Switch the top dropdown to <b>Card 2</b> and paste its front and back (styling is shared). Click <b>Save</b>.</li>
-      <li>Japanese only: the handwriting card needs one extra file. <a href="/api/notetypes/handwriting" download>Download _kanjicanvas.js</a>, then press <b>Windows key + R</b>, paste <code>%APPDATA%\Anki2</code> and press Enter. Open your profile folder (usually <b>User 1</b>), then <b>collection.media</b>, and move the file in there.</li>
+      <li>Japanese only: the handwriting card needs one extra file. <a href="/api/notetypes/handwriting" download>Download _kanjicanvas.js</a>, then press <b>Windows key + R</b>, paste <code>%APPDATA%\Anki2</code> and press Enter. Open your profile folder (usually <b>User 1</b>), then <b>collection.media</b>, and move the file in there. For the pitch accent marks, do the same with <a href="/api/notetypes/pitch" download>_ankiji_pitch.js</a>.</li>
       <li>Updating an older Japanese note type so it knows more kanji? Click <b>Create the Japanese note type</b> above (it only replaces the handwriting file if the note type exists), paste the new <b>Card 2</b> front below into your own, then restart Anki and sync.</li>
       <li>Want it different? Ask an AI (ChatGPT or Claude) to change a template for you: paste it and say what you want, for example "make the word bigger and add a dark mode", "show the meaning in Vietnamese first", or "adapt this for Korean". Then paste the result back into Anki.</li>
     </ol>
@@ -964,6 +975,7 @@ async function refreshAnki(){
     const want = state.settings.model || "Basic";
     $("#modelSel").innerHTML = r.models.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join("");
     $("#modelSel").value = r.models.includes(want) ? want : (r.models.includes("Basic") ? "Basic" : r.models[0]);
+    fillPitchModels(r.models, want);
     $("#modelSel").style.display = ""; $("#modelText").style.display = "none"; $("#fieldsBox").style.display = "none";
     await loadFields();
   } else {
@@ -1461,6 +1473,30 @@ async function createNotetype(kind){
 }
 $("#ntJapanese").onclick = () => createNotetype("japanese");
 $("#ntMandarin").onclick = () => createNotetype("mandarin");
+function fillPitchModels(models, want){
+  const sel = $("#pitchModel"), had = sel.disabled ? "" : sel.value;
+  sel.innerHTML = models.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join("");
+  sel.value = [had, "Japanese Card Format", want].find(m => models.includes(m)) || models[0];
+  sel.disabled = false;
+}
+async function setPitch(on){
+  const btns = [$("#pitchAdd"), $("#pitchRemove")];
+  btns.forEach(b => b.disabled = true);
+  notice("#pitchStatus", "good", '<span class="spin"></span> Working...');
+  try {
+    if ($("#pitchModel").disabled) {
+      await refreshAnki();
+      if (!state.anki.ok) throw new Error("Anki isn't connected. Open Anki (with AnkiConnect, see Connect Anki above), then try again.");
+      notice("#pitchStatus", "good", "Anki is connected now. Check the note type, then click again.");
+      return;
+    }
+    const r = await post("/api/anki/pitch", {model: $("#pitchModel").value, on});
+    notice("#pitchStatus", "good", esc(r.message));
+  } catch (e) { notice("#pitchStatus", "bad", esc(e.message)); }
+  finally { btns.forEach(b => b.disabled = false); }
+}
+$("#pitchAdd").onclick = () => setPitch(true);
+$("#pitchRemove").onclick = () => setPitch(false);
 async function loadNotetypes(){
   try {
     const nts = await api("/api/notetypes");

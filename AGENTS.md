@@ -54,6 +54,9 @@ app/paths.py         bundle vs data folders (source run and packaged .exe)
 app/prompts.py       built-in card prompts (the user's Japanese one, and a Mandarin one for a Vietnamese HSK 1-2 learner)
 app/notetypes.py     ready-made note types (Japanese Card Format, Mandarin Card Format): fields, templates, CSS, one-click create
 app/static/_kanjicanvas.js  KanjiCanvas handwriting lib + patterns (MIT), copied from the user's Anki media folder
+app/static/_ankiji_pitch.js  pitch accent lookup and drawing, with the Kanjium list (CC BY-SA 4.0) at the end
+tools/update_pitch_data.py  rebuilds that list from Kanjium's accents.txt (run by hand)
+tests/test_pitch_accent.py  accent lookup (needs Node) and adding marks to a note type
 tools/add_kanji_patterns.js  adds the KanjiVG kanji the handwriting file lacks (Node, run by hand)
 build.bat            builds the .exe and dist\Ankiji.zip
 assets/icon.ico      app icon (made with Pillow)
@@ -169,13 +172,20 @@ Changes many notes already in Anki at once. Flow: decks, which notes (Anki searc
 - `POST /api/anki/create-notetype {kind}` -> `createModel` (skips if the name exists) and, for Japanese, `storeMediaFile _kanjicanvas.js`. `GET /api/notetypes` feeds the guide's copy boxes; `GET /api/notetypes/handwriting` downloads the JS for manual setup.
 - Tested with a fake AnkiConnect only (did not create models in the user's real Anki).
 
+## Pitch accent
+
+- Must be accurate (the user's requirement): only dictionary accents, never a guess. A voice that picks its own accent (Edge, OpenAI) was rejected for the same reason. Audio is not built; the idea is Google Cloud TTS, which takes the accent in SSML (`yomigana`, `^` and `!`), untested.
+- The card looks the word up itself in `_ankiji_pitch.js` (3.5 MB, in Anki's media folder), so no field is needed and old cards get the marks too. `notetypes.PITCH_TEMPLATE` loads it on the answer side only and draws over `.hw-reading`, or in its own line if the template has none.
+- Lookup is word + reading (`角（かど）` 1, `角（つの）` 2). A kanji word without a reading shows nothing. A kana-only word that isn't listed is used only if every listed word with that sound has the same accent. All accents of a word are shown (表紙 3 / 0); part-of-speech tags in the list are dropped.
+- `POST /api/anki/pitch {model, on}` -> `notetypes.set_pitch` adds, updates or removes the block between `PITCH_START` and `PITCH_END` on every back template (`updateModelTemplates`), using the note type's first field. Changing the block: click Add again.
+
 ## Setup guide tab
 
 Step-by-step for low-tech users: AnkiWeb account + phone sync, Anki + AnkiConnect, note type (one-click or by hand with template copy boxes, and a note that an AI can customize templates), OpenAI API, ChatGPT (Node.js + `npm install -g @openai/codex` in **Command Prompt**, avoiding PowerShell's npm.ps1 execution-policy block), Claude (`irm https://claude.ai/install.ps1 | iex`, no Git needed), Nadeshiko. Copy buttons on commands. Section 4 shows "<AI> setup guide" next to Check again when the AI is not ready, which jumps to the selected provider's section.
 
 ## API routes
 
-`GET /` page · `GET/POST /api/settings` · `POST /api/settings/reset` · `GET /api/provider/check?provider=` · `POST /api/extract` (multipart: files, pasted, pdf_mode) · `POST /api/generate` · `GET /api/anki/status` · `GET /api/anki/fields?model=` · `POST /api/anki/check` · `POST /api/anki/add` · `POST /api/export/tsv` · `GET /api/nadeshiko/state` · `POST /api/nadeshiko/sync` · `POST /api/nadeshiko/search-again` · `POST /api/nadeshiko/use` · `POST /api/media/find {text, clean, categories, fallback, run}` · `POST /api/media/stop {run}` · `GET /api/media/status` · `GET /api/notetypes` · `GET /api/notetypes/handwriting` · `POST /api/anki/create-notetype` · `POST /api/mass/write-search {provider, decks, text}` · `POST /api/mass/find {decks, search, limit, order}` · `POST /api/mass/start {action, provider, decks, search, options, skip, limit, order}` · `GET /api/mass/state` · `POST /api/mass/cancel` · `POST /api/mass/pick {id, term, candidates, idx, searched}` · `POST /api/mass/apply {ids}` · `POST /api/mass/undo`
+`GET /` page · `GET/POST /api/settings` · `POST /api/settings/reset` · `GET /api/provider/check?provider=` · `POST /api/extract` (multipart: files, pasted, pdf_mode) · `POST /api/generate` · `GET /api/anki/status` · `GET /api/anki/fields?model=` · `POST /api/anki/check` · `POST /api/anki/add` · `POST /api/export/tsv` · `GET /api/nadeshiko/state` · `POST /api/nadeshiko/sync` · `POST /api/nadeshiko/search-again` · `POST /api/nadeshiko/use` · `POST /api/media/find {text, clean, categories, fallback, run}` · `POST /api/media/stop {run}` · `GET /api/media/status` · `GET /api/notetypes` · `GET /api/notetypes/handwriting` · `POST /api/anki/create-notetype` · `GET /api/notetypes/pitch` · `POST /api/anki/pitch {model, on}` · `POST /api/mass/write-search {provider, decks, text}` · `POST /api/mass/find {decks, search, limit, order}` · `POST /api/mass/start {action, provider, decks, search, options, skip, limit, order}` · `GET /api/mass/state` · `POST /api/mass/cancel` · `POST /api/mass/pick {id, term, candidates, idx, searched}` · `POST /api/mass/apply {ids}` · `POST /api/mass/undo`
 
 ## Testing approach used so far
 

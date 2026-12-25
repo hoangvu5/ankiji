@@ -275,6 +275,19 @@ def notetype_handwriting():
                         filename=notetypes.HANDWRITING_FILE)
 
 
+@app.get("/api/notetypes/pitch")
+def notetype_pitch():
+    return FileResponse(notetypes.pitch_path(), media_type="application/javascript", filename=notetypes.PITCH_FILE)
+
+
+@app.post("/api/anki/pitch")
+def anki_pitch(data: dict = Body(...)):
+    try:
+        return {"message": notetypes.set_pitch(str(data.get("model") or ""), bool(data.get("on")), anki.invoke)}
+    except (anki.AnkiError, ValueError) as e:
+        raise HTTPException(400, str(e))
+
+
 @app.post("/api/anki/create-notetype")
 def anki_create_notetype(data: dict = Body(...)):
     kind = data.get("kind")

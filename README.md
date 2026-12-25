@@ -14,6 +14,7 @@
 - **Media from Nadeshiko.** One click adds a screenshot, the audio and the Japanese and English subtitles of an anime line that uses the word, preferring anime from your MyAnimeList.
 - **Update cards.** Change many cards already in your decks at once: describe which cards (the AI writes the Anki search), then add tags from your own list, let the AI edit chosen fields, find and replace text, or attach anime clips. You see every change before it goes into Anki, and Undo puts the last change back.
 - **Your choice of AI.** An OpenAI API key, or the ChatGPT or Claude subscription you already pay for.
+- **Pitch accent marks** on Japanese cards, from a dictionary list and never guessed. One click adds them to a note type you already use.
 - **Ready-made note types** for Japanese (with on-screen kanji handwriting) and Mandarin, created in Anki with one click.
 
 ## Get started
@@ -56,4 +57,4 @@ Pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) to run it from
 
 ## License
 
-[MIT](LICENSE). The bundled handwriting recognition (KanjiCanvas, with stroke data from KanjiVG) has its own licenses: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[MIT](LICENSE). The bundled handwriting recognition (KanjiCanvas, with stroke data from KanjiVG) and pitch accent list (Kanjium) have their own licenses: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
