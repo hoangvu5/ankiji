@@ -103,6 +103,7 @@ td.num{color:var(--muted);font-size:12px;width:1%}
 .badge.dup{background:var(--warn-soft);color:var(--warn)}
 .badge.err{background:var(--bad-soft);color:var(--bad)}
 .badge.unk{background:var(--chip);color:var(--muted)}
+.badge.sim{background:var(--warn-soft);color:var(--warn);white-space:normal;display:inline-block}
 .del{border:none;background:none;color:var(--muted);padding:2px 6px}
 .del:hover{color:var(--bad)}
 /* drawer + dialog */
@@ -1144,7 +1145,11 @@ async function runCheck(){
     try {
       const r = await post("/api/anki/check", payload(state.cards));
       state.checks = r.results;
-      state.cards.forEach((c,i) => { if (r.results[i].state !== "new") c.include = false; });
+      state.cards.forEach((c,i) => {
+        const {state: s, match} = r.results[i];
+        if (s === "similar" ? c.similarTo !== match : s !== "new") c.include = false;   // ticking a similar card again is kept
+        c.similarTo = s === "similar" ? match : null;
+      });
     } catch(e){ notice("#sendStatus", "bad", esc(e.message)); }
   } else {
     const seen = new Set();
@@ -1161,6 +1166,8 @@ function sanitize(html){
 }
 function badge(ch){
   if (!ch) return "";
+  if (ch.state === "similar") return `<span class="badge sim" title="Tick it if you want this card too">Similar: ${esc(ch.match)}</span>`;
+  if (ch.match) return `<span class="badge dup" title="Your deck has it as ${esc(ch.match)}">Already in Anki</span>`;
   return {new:'<span class="badge new">New</span>', duplicate:'<span class="badge dup">Already in Anki</span>',
           batch_duplicate:'<span class="badge dup">Repeated in this batch</span>', unknown:'<span class="badge unk">Not checked</span>'}[ch.state]
          || `<span class="badge err" title="${esc(ch.detail||"")}">Problem</span>`;

@@ -58,6 +58,8 @@ app/notetypes.py     ready-made note types (Japanese Card Format, Mandarin Card 
 app/static/_kanjicanvas.js  KanjiCanvas handwriting lib + patterns (MIT), copied from the user's Anki media folder
 app/static/_ankiji_pitch.js  pitch accent lookup and drawing, with the Kanjium list (CC BY-SA 4.0) at the end
 tools/update_pitch_data.py  rebuilds that list from Kanjium's accents.txt (run by hand)
+app/similar.py       finds cards already in the deck in another spelling (Japanese)
+tests/test_similar_cards.py  similar and duplicate spellings, and removing the tilde
 tests/test_pitch_accent.py  accent lookup (needs Node) and adding marks to a note type
 tools/add_kanji_patterns.js  adds the KanjiVG kanji the handwriting file lacks (Node, run by hand)
 build.bat            builds the .exe and dist\Ankiji.zip
@@ -99,6 +101,8 @@ Install notes for the user (Windows):
 - On load and on "Recheck" the UI fetches `deckNames`, `modelNames`; on note type change it fetches `modelFieldNames` and `modelTemplates` (number of cards per note).
 - **Deck picker is a `<select>`** of all decks plus "+ New deck..." (shows a text input). It used to be an input+datalist, which hid other decks because the browser filters suggestions by the typed value. New decks are created with `createDeck` on send.
 - **Duplicates**: Anki compares the **first field** within the same note type. Check uses `canAddNotesWithErrorDetail` (fallback `canAddNotes`); add uses `addNote` one by one with `allowDuplicate: false` and `duplicateScope` = deck (with `duplicateScopeOptions.deckName`) or collection (user choice). Within-batch repeats are flagged too. Duplicates are unticked automatically and re-checked whenever deck / note type / direction / scope changes and after sending.
+- **Similar cards** (`app/similar.py`, Japanese only): Anki's check needs the first field to be exactly equal, so `anki.check` also compares every new card with the deck's fronts by word and reading (about 2 s for 3,000 notes). Same word and reading in another format (転勤 (てんきん), やはり / やはり（やはり）, a tilde) = `duplicate`. Same sound and a matching spelling (点く / つく, お皿 / 皿, 焼肉 / 焼き肉, 勉強する / 勉強) = `similar` with `match`: unticked once, and a tick the user puts back is kept. 計る / 測る and 角 with two readings stay separate. A single kana is never similar to anything. The AI never sees the deck: the check is local, so deck size doesn't matter.
+- Generation removes tildes from the first field of Japanese cards (`similar.clean_front`).
 - **Card direction** (important, the user asked what it means): which cards Anki creates is decided by the note type's templates, not by the app.
   - `forward` "Use the note type's own cards" = default and recommended. The user's own custom note type already has 2 templates (both directions), so this gives both cards.
   - `backward` "Swap the first two fields" = swaps field 1 and 2 on send.
@@ -182,7 +186,7 @@ Changes many notes already in Anki at once. Flow: decks, which notes (Anki searc
 
 - Must be accurate (the user's requirement): only dictionary accents, never a guess. A voice that picks its own accent (Edge, OpenAI) was rejected for the same reason. Audio is not built; the idea is Google Cloud TTS, which takes the accent in SSML (`yomigana`, `^` and `!`), untested.
 - The card looks the word up itself in `_ankiji_pitch.js` (3.5 MB, in Anki's media folder), so no field is needed and old cards get the marks too. `notetypes.PITCH_TEMPLATE` loads it on the answer side only and draws over `.hw-reading`, or in its own line if the template has none.
-- Lookup is word + reading (`角（かど）` 1, `角（つの）` 2). A kanji word without a reading shows nothing. A kana-only word that isn't listed is used only if every listed word with that sound has the same accent. All accents of a word are shown (表紙 3 / 0); part-of-speech tags in the list are dropped.
+- Lookup is word + reading (`角（かど）` 1, `角（つの）` 2). A kanji word without a reading shows nothing. A kana-only word that isn't listed is used only if every listed word with that sound has the same accent. A single kana never gets marks (the particle し is not the listed noun). All accents of a word are shown (表紙 3 / 0); part-of-speech tags in the list are dropped.
 - `POST /api/anki/pitch {model, on}` -> `notetypes.set_pitch` adds, updates or removes the block between `PITCH_START` and `PITCH_END` on every back template (`updateModelTemplates`), using the note type's first field. Changing the block: click Add again.
 
 ## Setup guide tab

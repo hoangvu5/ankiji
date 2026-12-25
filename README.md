@@ -14,6 +14,7 @@
 - **Media from Nadeshiko.** One click adds a screenshot, the audio and the Japanese and English subtitles of an anime line that uses the word, preferring anime from your MyAnimeList.
 - **Update cards.** Change many cards already in your decks at once: describe which cards (the AI writes the Anki search), then add tags from your own list, let the AI edit chosen fields, find and replace text, or attach anime clips. You see every change before it goes into Anki, and Undo puts the last change back.
 - **Your choice of AI.** An OpenAI API key, or the ChatGPT or Claude subscription you already pay for.
+- **No repeats.** Words already in your deck are unticked, also when they are spelled another way (点く and つく).
 - **Pitch accent marks** on Japanese cards, from a dictionary list and never guessed. One click adds them to a note type you already use.
 - **Ready-made note types** for Japanese (with on-screen kanji handwriting) and Mandarin, created in Anki with one click.
 
