@@ -1,5 +1,13 @@
 # Progress
 
+## 2026-12-25: Pitch accent marks on Japanese cards
+
+The answer side draws the pitch accent over the reading, looked up in Kanjium's list (124,134 entries)
+by word and reading. Words not in the list say so. The ready-made Japanese note type has it; the Setup
+guide adds it to, or removes it from, any other note type without touching notes. Verified with unit
+tests, and in a browser with the real card templates and a fake AnkiConnect. Not verified yet: the
+real Anki and AnkiMobile. Not built: audio.
+
 ## 2026-12-13: Many more kanji on the handwriting card
 
 The handwriting file knew 2,213 kanji; it now has 6,441 from KanjiVG, still offline, including all of

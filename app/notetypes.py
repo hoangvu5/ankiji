@@ -7,10 +7,12 @@ The Mandarin one is the same idea without handwriting (KanjiCanvas only knows Ja
 """
 import base64
 import os
+import re
 
 from .paths import STATIC_DIR
 
 HANDWRITING_FILE = "_kanjicanvas.js"
+PITCH_FILE = "_ankiji_pitch.js"
 
 # ---------- shared pieces ----------
 WORD_FRONT = r"""<div id="word">{{Front}}</div>
@@ -109,6 +111,46 @@ NADESHIKO_LINK = r"""{{^Media}}
 })();
 </script>
 {{/Media}}"""
+
+# ---------- pitch accent ----------
+
+# The markers let set_pitch replace or remove the block in a note type the user already has.
+PITCH_START, PITCH_END = "<!-- Ankiji pitch accent -->", "<!-- /Ankiji pitch accent -->"
+
+# Draws over the reading when the template shows one (.hw-reading), otherwise in its own line.
+PITCH_TEMPLATE = PITCH_START + r"""
+<style>
+.pa { display: inline-block; white-space: nowrap; line-height: 1.3; }
+.pa-h { border-top: 2px solid #e8507a; }
+.pa-d { border-right: 2px solid #e8507a; }
+.pa sup { font-size: .6em; opacity: .7; margin-left: 3px; }
+.pa-none { font-size: .65em; opacity: .7; margin-left: 8px; }
+</style>
+<div id="pa-word" style="display:none">{{text:FIELD}}</div>
+<div id="pa-line"></div>
+<script>
+(function () {
+  var word = document.getElementById("pa-word").textContent || "";
+  var box = document.querySelector(".hw-reading") || document.getElementById("pa-line");
+  if (!/[ぁ-ヺ]/.test(word)) return;
+  function show() {
+    var html = window.AnkijiPitch.render(word);
+    if (html) box.innerHTML = html;
+  }
+  if (window.AnkijiPitch) { show(); return; }
+  var s = document.createElement("script");
+  s.src = "_ankiji_pitch.js";
+  s.onload = show;
+  document.head.appendChild(s);
+})();
+</script>
+""" + PITCH_END
+PITCH_RE = re.compile(r"\n*" + re.escape(PITCH_START) + ".*?" + re.escape(PITCH_END), re.S)
+
+
+def _with_pitch(back, field):
+    return PITCH_RE.sub("", back) + "\n\n" + PITCH_TEMPLATE.replace("FIELD", field)
+
 
 # ---------- Japanese ----------
 JP_CARD2_FRONT = r"""<div class="en hw-prompt">{{Back}}</div>
@@ -468,11 +510,12 @@ NOTE_TYPES = {
         "fields": ["Front", "Back", "Media"],
         "templates": [
             {"name": "Card 1", "front": WORD_FRONT,
-             "back": WORD_ANSWER + "\n\n<hr id=answer>\n\n<div class=\"en\">{{Back}}</div>\n\n" + MEDIA_BLOCK + "\n" + NADESHIKO_LINK},
-            {"name": "Card 2", "front": JP_CARD2_FRONT, "back": JP_CARD2_BACK},
+             "back": _with_pitch(WORD_ANSWER + "\n\n<hr id=answer>\n\n<div class=\"en\">{{Back}}</div>\n\n" + MEDIA_BLOCK + "\n" + NADESHIKO_LINK, "Front")},
+            {"name": "Card 2", "front": JP_CARD2_FRONT, "back": _with_pitch(JP_CARD2_BACK, "Front")},
         ],
         "css": JP_CSS,
         "handwriting": True,
+        "pitch": True,
     },
     "mandarin": {
         "name": "Mandarin Card Format",
@@ -485,12 +528,22 @@ NOTE_TYPES = {
         ],
         "css": ZH_CSS,
         "handwriting": False,
+        "pitch": False,
     },
 }
 
 
 def handwriting_path():
     return os.path.join(STATIC_DIR, HANDWRITING_FILE)
+
+
+def pitch_path():
+    return os.path.join(STATIC_DIR, PITCH_FILE)
+
+
+def _store(invoke, path):
+    with open(path, "rb") as f:
+        invoke("storeMediaFile", filename=os.path.basename(path), data=base64.b64encode(f.read()).decode())
 
 
 def public():
@@ -507,7 +560,23 @@ def create(kind, invoke):
                cardTemplates=[{"Name": t["name"], "Front": t["front"], "Back": t["back"]} for t in nt["templates"]])
         msg = f'Created "{nt["name"]}" in Anki.'
     if nt["handwriting"]:
-        with open(handwriting_path(), "rb") as f:
-            invoke("storeMediaFile", filename=HANDWRITING_FILE, data=base64.b64encode(f.read()).decode())
+        _store(invoke, handwriting_path())
         msg += " The handwriting file is in Anki's media folder."
+    if nt["pitch"]:
+        _store(invoke, pitch_path())
     return msg
+
+
+def set_pitch(model, on, invoke):
+    """Add the pitch accent marks to the back of every card of a note type, or take them off."""
+    if model not in invoke("modelNames"):
+        raise ValueError(f'"{model}" is not a note type in Anki.')
+    if on:
+        _store(invoke, pitch_path())
+    field = invoke("modelFieldNames", modelName=model)[0]
+    old = {name: t["Back"] for name, t in invoke("modelTemplates", modelName=model).items()}
+    new = {name: _with_pitch(back, field) if on else PITCH_RE.sub("", back) for name, back in old.items()}
+    if new == old:
+        return f'"{model}" already has the newest accent marks.' if on else f'"{model}" has no accent marks.'
+    invoke("updateModelTemplates", model={"name": model, "templates": {n: {"Back": b} for n, b in new.items()}})
+    return f'Accent marks are now on the cards of "{model}".' if on else f'Accent marks removed from "{model}".'
