@@ -14,7 +14,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from . import anki, autotag, llm, media, nadeshiko, ratelimit
+from . import anki, autotag, llm, media, nadeshiko, ratelimit, wordmatch
 from .paths import data
 
 UNDO_PATH = data("massupdate_undo.json")
@@ -433,13 +433,20 @@ def _do_media(notes, opt, settings, job):
     cats = settings.get("mass_media_categories") or ["ANIME"]
     fallback = bool(settings.get("mass_media_fallback", True))
     missing = str(settings.get("mass_media_missing") or "")
+    retry = bool(settings.get("mass_media_retry"))
     mine = nadeshiko.my_ids()
-    counts = {"no_field": 0, "had_media": 0, "same": 0}
+    counts = {"no_field": 0, "had_media": 0, "marked": 0, "same": 0}
     todo = []
     for n in notes:
         if target not in n["fields"]:
             counts["no_field"] += 1
-        elif n["fields"][target].strip() and not replace and not media.is_missing(n["fields"][target], missing):
+        elif media.is_missing(n["fields"][target], missing):
+            # searched before without luck, so it costs requests only when asked
+            if retry:
+                todo.append(n)
+            else:
+                counts["marked"] += 1
+        elif n["fields"][target].strip() and not replace:
             counts["had_media"] += 1
         else:
             todo.append(n)
@@ -448,12 +455,15 @@ def _do_media(notes, opt, settings, job):
     def one(n):
         job.check()
         w = n["fields"].get(word) if word in n["fields"] else next(iter(n["fields"].values()), "")
-        term = media.search_term(w)
+        headword, readings = wordmatch.parse(w)
+        term = wordmatch.label(headword, readings)
         sid = media.sentence_id(n["fields"][target])
-        c = media.segment(key, sid, mine, job.check) if sid else None
+        c = media.segment(key, sid, mine, job.check, headword, readings) if sid else None
         if c:
-            return n, term, [c], True
-        return n, term, media.find(key, term, cats, mine, fallback, job.check)["candidates"] if term else [], False
+            c["fixed"] = media.has_fix(n["fields"][target], c)     # don't undo an earlier fix
+            return n, term, [c], True, []
+        res = media.find(key, headword, cats, mine, fallback, job.check, readings)
+        return n, term, res["candidates"], False, res["next"]
 
     rows, stop, done = [], None, 0
     furigana = bool(settings.get("mass_media_furigana"))
@@ -461,7 +471,7 @@ def _do_media(notes, opt, settings, job):
         futures = {pool.submit(one, n): n for n in todo}
         for f in as_completed(futures):
             try:
-                n, term, found, same = f.result()
+                n, term, found, same, following = f.result()
                 error = ""
             except llm.Cancelled:
                 continue
@@ -471,32 +481,41 @@ def _do_media(notes, opt, settings, job):
                     job.cancel()
                 continue
             except Exception as e:
-                n, term, found, same, error = futures[f], "", [], False, f"Something went wrong: {e}"
+                n, term, found, same, following = futures[f], "", [], False, []
+                error = f"Something went wrong: {e}"
             done += 1
             _set_job(done=done)
             row = _row(n, fields={target: [n["fields"][target], n["fields"][target]]},
                        media={"field": target, "term": term, "candidates": found, "idx": 0 if found else -1,
-                              "same": same, "error": error})
+                              "same": same, "error": error, "next": following})
             _media_pick(row, furigana, missing)
-            if row["status"] == "change" and not _changed(*row["fields"][target]):
-                counts["same"] += 1
-                continue
+            counts["same"] += row["status"] == "same"
             rows.append(row)
     order = {n["id"]: i for i, n in enumerate(todo)}
     rows.sort(key=lambda r: order[r["id"]])
+    counts["reading"] = sum(r["status"] == "change" and r["media"]["idx"] == 0 and r["media"]["candidates"][0].get("match") == "reading"
+                            and not r["media"]["candidates"][0].get("fixed") for r in rows)
     return rows, {**counts, "not_done": len(todo) - done, "error": stop}
 
 
 def _media_pick(row, furigana, missing=""):
     """Set a media row's new field value from its chosen sentence (row["media"]["idx"], -1 = none).
-    missing: text for the field when nothing was found ("" = leave the field as it is)."""
+    missing: text for the field when nothing was found ("" = leave the field as it is).
+    A value the field already has makes the row "same": nothing to apply, but another sentence can be picked."""
+    _media_value(row, furigana, missing)
+    if row["status"] == "change" and not _changed(*row["fields"][row["media"]["field"]]):
+        row.update(status="same", files={}, note="The card already has this.")
+
+
+def _media_value(row, furigana, missing):
     md = row["media"]
     target = md["field"]
     old = row["fields"][target][0]
     c = md["candidates"][md["idx"]] if md["idx"] >= 0 else None
-    if not c and missing.strip() and not md.get("error") and not md["candidates"]:
+    if not c and missing.strip() and (md.get("none") or not md.get("error") and not md["candidates"]):
         row.update(status="change", reason="", fields={target: [old, media.missing_html(missing)]}, files={},
-                   note="No sentence found, so your placeholder goes in.")
+                   note="None of the sentences fit, so your placeholder goes in." if md.get("none")
+                   else "No sentence found, so your placeholder goes in.")
         return
     if not c:
         reason = md.get("error") or ("Media removed." if md["candidates"] else None) or (f'No sentence found for "{md["term"]}".' if md["term"] else "The word field is empty.")
@@ -516,20 +535,33 @@ def _clean_candidate(c):
     video, name = str(c.get("video") or ""), str(c.get("video_file") or "")
     if not video.startswith(media.CDN) or not media.FILE_RE.fullmatch(name):
         raise MassError("Bad sentence.")
-    keep = ("id", "ja", "ja_html", "ja_furi", "ja_ruby", "en", "en_machine", "image", "source", "category", "mine")
+    keep = ("id", "ja", "ja_html", "ja_furi", "ja_ruby", "en", "en_machine", "image", "source", "category", "mine",
+            "match", "shown", "fixed")
     out = {k: c.get(k) for k in keep}
     for k in ("ja_html", "en", "source"):
         out[k] = str(out[k] or "")
+    fix = c.get("fix")
+    if isinstance(fix, dict):
+        out["fix"] = {k: fix.get(k) and str(fix[k]) for k in ("ja_html", "ja_furi", "ja_ruby", "label")}
+        out["fix"].update(ja_html=str(fix.get("ja_html") or ""), text_changed=bool(fix.get("text_changed")))
+    else:
+        out["fix"] = None
+    out["fixed"] = bool(out["fixed"])
     return {**out, "video": video, "video_file": name, "mine": bool(out["mine"])}
 
 
-def pick(note_id, term, candidates, idx, furigana, searched=False, missing=""):
+def pick(note_id, term, candidates, idx, furigana, searched=False, missing="", following=None, fixed=None,
+         none=False):
     """Choose another sentence for one row of an Attach media clip preview.
-    candidates: the row's own list, or a new search's (with its term and searched=True)."""
+    candidates: the row's own list, or a new search's (with its term, searched=True and following =
+    what the search gave as "next"). fixed: turn the subtitle fix of the chosen sentence on or off.
+    none: no sentence fits, so the field gets the missing text."""
     cands = [_clean_candidate(c) for c in candidates or []]
     idx = int(idx)
-    if not -1 <= idx < len(cands):
+    if not -1 <= idx < len(cands) or (none and idx != -1):
         raise MassError("Bad sentence.")
+    if none and not missing.strip():
+        raise MassError('Type a text under "If no sentence is found" first.')
     with _lock:
         if JOB["running"] or JOB["action"] != "media":
             raise MassError("Preview the media clips first.")
@@ -542,10 +574,13 @@ def pick(note_id, term, candidates, idx, furigana, searched=False, missing=""):
         if searched:
             # "Other sentences" keeps the note's own sentence first
             same = bool(md.get("same")) and cands[:1] == md["candidates"][:1]
-            md.update(term=str(term or ""), candidates=cands, same=same, searched=True, error="")
+            md.update(term=str(term or ""), candidates=cands, same=same, searched=True, error="",
+                      next=following or [])
         elif md["candidates"] != cands:
             raise MassError("Preview again: this row has changed.")
-        md["idx"] = idx
+        md["idx"], md["none"] = idx, bool(none)
+        if fixed is not None and idx >= 0:
+            md["candidates"][idx]["fixed"] = bool(fixed)
         _media_pick(row, furigana, missing)
         return json.loads(json.dumps(row))
 
@@ -568,8 +603,12 @@ def _summary(action, total, rows, extra):
         parts.append(f"Skipped {extra['skipped']} that already had tags.")
     if extra.get("no_field"):
         parts.append(f"{extra['no_field']} have no such field.")
+    if extra.get("reading"):
+        parts.append(f'{_plural(extra["reading"], "sentence")} may read the word differently: look for "Other reading".')
     if extra.get("had_media"):
         parts.append(f"{extra['had_media']} already have media (tick Replace to change them).")
+    if extra.get("marked"):
+        parts.append(f"{extra['marked']} had no sentence last time (tick Search again to try them).")
     if action in ("tag", "edit") and "sent" in extra:
         parts.append(f"{extra['sent']} sent to the AI" + (f", {extra['cached']} from earlier runs." if extra.get("cached") else "."))
     parts.append(f"{change} to change, {extra.get('same', 0)} already fine.")

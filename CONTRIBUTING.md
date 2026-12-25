@@ -30,6 +30,7 @@ Your own `settings.json` (API keys, MyAnimeList link) and `nadeshiko_cache.json`
 | `app/extract.py` | Files to text and page images |
 | `app/anki.py` | AnkiConnect: decks, duplicate check, adding notes and media |
 | `app/media.py` | Example sentences from Nadeshiko |
+| `app/wordmatch.py` | Picks sentences that use the card's word with the card's reading |
 | `app/nadeshiko.py` | MyAnimeList list and Nadeshiko anime matching (Nadeshiko tab) |
 | `app/notetypes.py`, `app/prompts.py` | Ready-made note types and built-in prompts |
 | `app/static/index.html` | The whole UI, plain HTML, CSS and JavaScript, no build step |
@@ -39,14 +40,14 @@ Your own `settings.json` (API keys, MyAnimeList link) and `nadeshiko_cache.json`
 
 ## Testing
 
-There's no automated test suite yet. Before opening a PR, check the parts you touched by hand:
+The example sentences have unit tests: `.venv\Scripts\python -m unittest discover tests`. The rest has none yet. Before opening a PR, check the parts you touched by hand:
 
 - the page loads without console errors, in light and dark theme
 - generating cards works with at least one AI
 - duplicates are marked, and adding to Anki works
 - if you touched the build: `build.bat` succeeds and `Ankiji.exe` starts, shows the page and quits when its window closes
 
-Tests are a welcome contribution.
+More tests are a welcome contribution.
 
 ## Building and releases
 

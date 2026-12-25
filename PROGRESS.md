@@ -92,3 +92,22 @@ Mass update is now called Update cards. Its media action has its own kinds of me
 titles" and furigana choices instead of sharing the ones under Options in Create cards (an old
 settings file copies those over once). Verified with a scratch test (settings carry-over, the action
 uses its own values) and in the browser (saves separately, Create cards unchanged).
+
+## 2026-12-15: Reading-aware sentence search
+
+Sentences that read the word the way the card does now come first, with 50 results per request, a
+search by reading, and a "More sentences" button in both tabs (`app/wordmatch.py`, `media.find`).
+A sentence with another reading is kept last and marked "Other reading". Verified with unit tests,
+real Nadeshiko searches for 30 problem words, and in the browser against the real Anki (preview
+only, nothing applied).
+
+A "Fix subtitle" button writes the card's word into the subtitle with the card's kanji and reading
+(など becomes 等[など]), and can be undone. A later preview keeps fixes already on a card.
+
+When no sentence fits, a button puts the "no sentence found" text in the field. Update cards now
+skips notes that already hold that text, unless "Search again for notes that already say this" is on.
+
+With Replace on, notes whose sentence comes back unchanged now stay in the preview, so another
+sentence can be picked for them. They used to be dropped as "already fine".
+
+Known limits: meaning is not checked, and some words have no sentence on Nadeshiko (多雨, 回心).
